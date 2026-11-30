@@ -1,11 +1,11 @@
 {
   "id": "novel-viewer",
   "name": "Novel Viewer",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "manifestURI": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/refs/heads/main/Extensions/Plugins/novel-viewer.json",
   "language": "javascript",
   "type": "plugin",
-  "description": "This will make novels visible as mangas in seanime (including on relations), only for metadata and list edit.",
+  "description": "Full-page novel browser: search AniList novels, see details and relations, browse your novel list and edit status and reading progress.",
   "author": "Seluum",
   "icon": "",
   "website": "",
@@ -15,14 +15,17 @@
   "plugin": {
     "version": "1",
     "permissions": {
-      "scopes": ["storage", "anilist"],
+      "scopes": [
+        "database",
+        "anilist-token"
+      ],
       "allow": {
-        "unsafeFlags": [
-          {
-            "flag": "dom-script-manipulation",
-            "reason": "Necessary to inject novels in Seanime interface."
-          }
-        ]
+        "networkAccess": {
+          "allowedDomains": [
+            "graphql.anilist.co"
+          ],
+          "reasoning": "Search novels and manage your novel list through the AniList API."
+        }
       }
     }
   }

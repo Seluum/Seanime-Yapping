@@ -4,7 +4,7 @@
     "name": "Novel Viewer",
     "version": "0.1.0",
     "manifestURI": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/refs/heads/main/Extensions/Plugins/novel-viewer.json",
-    "language": "typescript",
+    "language": "Javascript",
     "type": "plugin",
     "description": "This will make novels visible as mangas in seanime (including on relations), only for metadata and list edit.",
     "author": "Seluum",
