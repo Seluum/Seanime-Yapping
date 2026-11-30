@@ -1,7 +1,7 @@
 {
   "id": "novel-viewer",
   "name": "Novel Viewer",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "manifestURI": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/refs/heads/main/Extensions/Plugins/novel-viewer.json",
   "language": "javascript",
   "type": "plugin",
@@ -15,15 +15,10 @@
   "plugin": {
     "version": "1",
     "permissions": {
-      "scopes": [
-        "database",
-        "anilist-token"
-      ],
+      "scopes": ["database", "anilist-token"],
       "allow": {
         "networkAccess": {
-          "allowedDomains": [
-            "graphql.anilist.co"
-          ],
+          "allowedDomains": ["graphql.anilist.co"],
           "reasoning": "Search novels and manage your novel list through the AniList API."
         }
       }

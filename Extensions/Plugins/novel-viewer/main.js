@@ -1,1166 +1,871 @@
-  /**
-   * Seanime Novel Tray Extension
-   *
-   * A tray icon plugin that provides novel-focused functionality:
-   * - Search tab with Anilist filters (Title, Sort by, Genre, Tags, Seasons, Time, Statuses, Scores, Adult)
-   * - My List tab showing only novels from user's AniList list
-   * - Novel details pages similar to anime/manga entries
-   * - Reading progress tracking for status updates
-   * - NO provider reading functionality - purely visualization and status editing
-   */
+/// <reference path="./plugin.d.ts" />
+/// <reference path="./app.d.ts" />
+/// <reference path="./core.d.ts" />
 
-  // Register the UI context
-  $ui.register(async (ctx) => {
-    console.log("[novel-tray] Plugin initialization starting...");
+/**
+ * Novel Viewer v2 - full-page Seanime plugin
+ *
+ * Adds a "Novels" button to the Seanime sidebar. It opens a full-page screen
+ * (a webview) with:
+ *   - Search: title, sort, genres, tags, status, year range, score range, adult
+ *   - My List: your AniList novels, filterable by status
+ *   - Details: info, characters, staff, relations
+ *   - Status / chapter / volume editing (AniList only, no reading)
+ *
+ * The page talks to AniList directly with your AniList token.
+ *
+ * Manifest "plugin" block:
+ *   "permissions": {
+ *     "scopes": ["database", "anilist-token"],
+ *     "allow": { "networkAccess": { "allowedDomains": ["graphql.anilist.co"], "reasoning": "..." } }
+ *   }
+ *
+ * NOTE: the UI context cannot see globals declared outside init(), so every
+ * constant lives inside the $ui.register callback.
+ * NOTE: PAGE_HTML must not contain backticks, "${" or backslashes.
+ */
+function init() {
+    $ui.register((ctx) => {
+        const TAG = "[novel-viewer]"
 
-    // ---------------------------------------------------------------------------
-    // 1. ANILIST API CONFIGURATION & QUERY BUILDERS
-    // ---------------------------------------------------------------------------
+        const ICON =
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" ' +
+            'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>' +
+            '<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>'
 
-    const Anilist = {
-      baseUrl: "https://graphql.anilist.co",
+        const PAGE_HTML = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+:root{color-scheme:dark;--bg:#0e0e12;--panel:#17171d;--panel2:#20202a;--text:#ececf3;--muted:#9696a6;--accent:#8b7cf6;--accent2:#6b5ce0;--border:#2c2c38}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+.hidden{display:none!important}
+.top{display:flex;align-items:center;gap:20px;padding:14px 24px;border-bottom:1px solid var(--border);background:var(--panel)}
+.brand{font-weight:700;font-size:18px}
+.tab{background:none;border:0;padding:8px 16px;border-radius:8px;cursor:pointer;color:var(--muted)}
+.tab.active{background:var(--panel2);color:var(--text)}
+.notice{margin:16px 24px 0;padding:10px 14px;border-radius:8px;background:var(--panel2);color:var(--muted)}
+.error{margin:16px 24px 0;padding:10px 14px;border-radius:8px;background:#3a1b1b;color:#ffb4ae}
+.layout{display:grid;grid-template-columns:290px 1fr;gap:24px;padding:20px 24px}
+@media(max-width:900px){.layout{grid-template-columns:1fr}}
+.filters{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;align-self:start;display:flex;flex-direction:column;gap:14px}
+.lbl{display:block;font-size:11px;color:var(--muted);margin-bottom:5px;text-transform:uppercase;letter-spacing:.05em}
+input[type=text],input[type=number],select{width:100%;padding:8px 10px;background:var(--panel2);border:1px solid var(--border);border-radius:8px;outline:none}
+input:focus,select:focus{border-color:var(--accent)}
+.row{display:flex;gap:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{padding:4px 10px;border-radius:999px;background:var(--panel2);border:1px solid var(--border);cursor:pointer;font-size:12px;user-select:none}
+.chip.on{background:var(--accent2);border-color:var(--accent);color:#fff}
+.tag{padding:3px 10px;border-radius:999px;background:var(--panel2);border:1px solid var(--border);font-size:12px;color:var(--muted)}
+.btn{padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);cursor:pointer}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent2);border-color:var(--accent);color:#fff}
+.btn.danger{color:#ffb4ae}
+a.btn{display:inline-block;text-decoration:none;color:var(--text)}
+.extlink{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px}
+.btn[disabled]{opacity:.4;cursor:default}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:18px}
+.card{cursor:pointer;border-radius:10px;overflow:hidden;background:var(--panel);border:1px solid var(--border);transition:transform .12s,border-color .12s}
+.card:hover{transform:translateY(-3px);border-color:var(--accent)}
+.cover{position:relative;aspect-ratio:2/3;background:var(--panel2)}
+.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.badge{position:absolute;left:8px;top:8px;padding:2px 8px;border-radius:6px;background:rgba(0,0,0,.78);font-size:11px}
+.info{padding:10px}
+.title{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.meta{color:var(--muted);font-size:12px;margin-top:4px}
+.hint{color:var(--muted);padding:34px;text-align:center;grid-column:1/-1}
+.pager{display:flex;gap:14px;align-items:center;justify-content:center;margin-top:24px}
+.page{padding:20px 24px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:18px}
+.banner{height:180px;background-size:cover;background-position:center;background-color:var(--panel2)}
+.d-head{display:flex;gap:26px;padding:0 24px;margin-top:-70px;flex-wrap:wrap}
+.d-cover{width:220px;border-radius:10px;border:2px solid var(--border);background:var(--panel2);align-self:flex-start}
+.d-main{flex:1;min-width:280px;padding-top:80px}
+h1{margin:0 0 4px;font-size:26px}
+h2{font-size:16px;margin:28px 0 10px}
+.sub{color:var(--muted)}
+.desc{white-space:pre-wrap;max-width:900px;margin-top:14px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-top:18px;display:flex;flex-direction:column;gap:12px}
+.stepper{display:flex;align-items:center;gap:10px}
+.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
+.person{background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.person img{width:100%;aspect-ratio:1/1;object-fit:cover;display:block}
+.person div{padding:6px 8px;font-size:12px}
+.person.click{cursor:pointer}
+.person.click:hover{border-color:var(--accent)}
+.section{padding:0 24px 40px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Novels</div>
+  <nav>
+    <button id="tab-search" class="tab active">Search</button>
+    <button id="tab-list" class="tab">My List</button>
+  </nav>
+</header>
+<div id="notice" class="notice hidden"></div>
+<div id="error" class="error hidden"></div>
 
-      // Search for media (supports both anime and manga/novels)
-      async searchMedia(query, variables = {}) {
-        try {
-          const response = await ctx.fetch(this.baseUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              query: `query SearchMedia ($searchString: String, $type: MediaType, $sort: MediaSort, $format: MediaFormat, $status: MediaStatus, $genres: [MediaGenre], $tags: [MediaTagNode_inputType], $seasons: [Season], $yearRange: [Int], $rating: RatingMode, $adult: Boolean, $page: Int, $perPage: Int) {
-                              Media(search: $searchString, type: $type, format: $format, status: $status, genres: $genres, tags: $tags, seasons: $seasons, yearRange: $yearRange, rating: $rating, adult: $adult, page: $page, perPage: 10) {
-                                  id
-                                  siteUrl
-                                  title {
-                                      romaji
-                                      english
-                                      native
-                                      userLabel
-                                  }
-                                  type
-                                  format
-                                  status
-                                  description
-                                  startDate { year month day }
-                                  endDate { year month day }
-                                  coverImage {
-                                      large
-                                      color
-                                  }
-                                  bannerImage
-                                  genres
-                                  averageScore
-                                  meanScore
-                                  medianScore
-                                  popularity
-                                  trending
-                                  updateDate
-                                  isFavourite
-                              }
-                          }`,
-              variables: {
-                searchString: query,
-                ...variables,
-              },
-            }),
-          });
+<main id="view-search" class="layout">
+  <aside class="filters">
+    <div>
+      <span class="lbl">Title</span>
+      <input id="q" type="text" placeholder="Search novels..." autocomplete="off">
+    </div>
+    <div class="row">
+      <button id="btn-search" class="btn primary" style="flex:1">Search</button>
+      <button id="btn-reset" class="btn">Reset</button>
+    </div>
+    <div>
+      <span class="lbl">Sort by</span>
+      <select id="sort"></select>
+    </div>
+    <div>
+      <span class="lbl">Status</span>
+      <select id="status"></select>
+    </div>
+    <div>
+      <span class="lbl">Genres</span>
+      <div id="genre-chips" class="chips"></div>
+    </div>
+    <div>
+      <span class="lbl">Tags</span>
+      <input id="tag-input" type="text" list="tag-list" placeholder="Type to add a tag..." autocomplete="off">
+      <datalist id="tag-list"></datalist>
+      <div id="tag-chips" class="chips" style="margin-top:8px"></div>
+    </div>
+    <div>
+      <span class="lbl">Year</span>
+      <div class="row">
+        <input id="year-from" type="number" placeholder="From" min="1900" max="2100">
+        <input id="year-to" type="number" placeholder="To" min="1900" max="2100">
+      </div>
+    </div>
+    <div>
+      <span class="lbl">Average score</span>
+      <div class="row">
+        <input id="score-min" type="number" placeholder="Min" min="0" max="100">
+        <input id="score-max" type="number" placeholder="Max" min="0" max="100">
+      </div>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer">
+      <input id="adult" type="checkbox"> Include adult content
+    </label>
+  </aside>
+  <section>
+    <div id="grid" class="grid"></div>
+    <div id="pager" class="pager"></div>
+  </section>
+</main>
 
-          const data = await response.json();
-          return data.data.Media;
-        } catch (error) {
-          console.error("[novel-tray] Search error:", error);
-          throw error;
-        }
-      },
+<main id="view-list" class="page hidden">
+  <div id="list-bar" class="bar"></div>
+  <div id="list-grid" class="grid"></div>
+</main>
 
-      // Get full media details
-      async getMediaDetails(mediaId, variables = {}) {
-        try {
-          const response = await ctx.fetch(this.baseUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              query: `query Media($id: Int) {
-                              Media(id: $id) {
-                                  id
-                                  siteUrl
-                                  title {
-                                      romaji
-                                      english
-                                      native
-                                      userLabel
-                                  }
-                                  type
-                                  format
-                                  status
-                                  description
-                                  startDate { year month day }
-                                  endDate { year month day }
-                                  coverImage { extraLarge large color }
-                                  bannerImage
-                                  genres
-                                  averageScore
-                                  meanScore
-                                  medianScore
-                                  popularity
-                                  trending
-                                  updateDate
-                                  isFavourite
-                                  studios { edges { node { name } } }
-                                  countriesOfOrigin
-                                  source
-                                  hashtag
-                                  isAdult
-                                  
-                                  # Chapters/Volumes for novels/animes
-                                  chapters
-                                  volumes
-                                  
-                                  # Sequel/Prequel info
-                                  sequelMedia { edges { node { id title { romaji } coverImage { large } mediaListEntry { status score } } } }
-                                  prequelMedia { edges { node { id title { romaji } coverImage { large } mediaListEntry { status score } } } }
-                                  
-                                  # Characters
-                                  characters { edges { node { name { full native alternative { name romaji english }} image { large } role }} } }
-                                  
-                                  # Staff
-                                  staff { edges { node { name { full native }} roles { name } image { large }}}
-                                  
-                                  # Relations
-                                  relations(first: 10) { edges { node { id title { romaji english native } coverImage { large color } mediaListEntry { status score } format } relation { name } }} }
-                                  
-                                  # Recommendations
-                                  recommendations(first: 10) { edges { node { id title { romaji english native } coverImage { large color } mediaListEntry { status score } format } rating { value label } } } }
-                              }
-                          }`,
-              variables: {
-                id: mediaId,
-                ...variables,
-              },
-            }),
-          });
+<div id="view-detail" class="hidden"></div>
 
-          const data = await response.json();
-          return data.data.Media;
-        } catch (error) {
-          console.error("[novel-tray] Details error:", error);
-          throw error;
-        }
-      },
+<script>
+(function () {
+  "use strict";
 
-      // Get user's media list collection (all status types)
-      async getMediaListCollection(userNameOrId, variables = {}) {
-        try {
-          const response = await ctx.fetch(this.baseUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              query: `query MediaListCollection($type: MediaType!, $userId: Int!) {
-                              MediaListCollection(type: $type, userId: $userId) {
-                                  lists {
-                                      name
-                                      entries {
-                                          id
-                                          media {
-                                              id
-                                              title { romaji english native userLabel }
-                                              type format
-                                              coverImage { extraLarge large color }
-                                              bannerImage
-                                              averageScore
-                                              status
-                                              chapters volumes episodes
-                                          }
-                                      }
-                                  }
-                              }
-                          }`,
-              variables: {
-                type: "NOVELS", // Get all novel types (LIGHT_NOVEL, MANGA, NOVEL)
-                userId: userNameOrId,
-                ...variables,
-              },
-            }),
-          });
+  var ANILIST = "https://graphql.anilist.co";
+  var TOKEN = __ANILIST_TOKEN__;
+  var TOKEN_REASON = __TOKEN_REASON__;
+  var PER_PAGE = 30;
+  var NL = String.fromCharCode(10);
+  var NO_TOKEN = "No AniList token is available. Search still works, but My List and editing need an AniList login in Seanime and the 'database' + 'anilist-token' permissions granted to this extension (Extensions page)." + (TOKEN_REASON ? " Details: " + TOKEN_REASON : "");
 
-          const data = await response.json();
-          return data.data.MediaListCollection;
-        } catch (error) {
-          console.error("[novel-tray] Media list error:", error);
-          throw error;
-        }
-      },
+  var GENRES = ["Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Horror", "Mahou Shoujo", "Mecha", "Music", "Mystery", "Psychological", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural", "Thriller"];
+  var SORTS = [["POPULARITY_DESC", "Popularity"], ["SCORE_DESC", "Average score"], ["TRENDING_DESC", "Trending"], ["START_DATE_DESC", "Newest"], ["START_DATE", "Oldest"], ["TITLE_ROMAJI", "Title (A-Z)"], ["SEARCH_MATCH", "Best match (needs a title)"]];
+  var MEDIA_STATUS = [["", "Any status"], ["FINISHED", "Finished"], ["RELEASING", "Releasing"], ["NOT_YET_RELEASED", "Not yet released"], ["CANCELLED", "Cancelled"], ["HIATUS", "Hiatus"]];
+  var LIST_STATUS = [["CURRENT", "Reading"], ["PLANNING", "Plan to read"], ["COMPLETED", "Completed"], ["PAUSED", "Paused"], ["DROPPED", "Dropped"]];
+  var LIST_LABEL = { CURRENT: "Reading", PLANNING: "Plan to read", COMPLETED: "Completed", PAUSED: "Paused", DROPPED: "Dropped", REPEATING: "Rereading" };
 
-      // Get or create media list entry for a specific novel
-      async getOrCreateListEntry(mediaId, variables = {}) {
-        try {
-          // First try to get existing entry
-          const response = await ctx.fetch(this.baseUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              query: `query MediaListEntry($mediaId: Int) {
-                              Media(id: $mediaId) {
-                                  id
-                                  title { romaji }
-                                  mediaListEntry(mediaId: $mediaId) {
-                                      id
-                                      status
-                                      score
-                                      progress
-                                      chaptersRead
-                                      volumesRead
-                                      episodesWatched
-                                      rating
-                                      notes
-                                      startedAt { year month day }
-                                      completedAt { year month day }
-                                  }
-                              }
-                          }`,
-              variables: {
-                mediaId: mediaId,
-                ...variables,
-              },
-            }),
-          });
+  // ---------------------------------------------------------------- GraphQL
+  // IMPORTANT: optional filters are only sent when they have a value.
+  // AniList treats an explicit null as a real filter ("= null") and answers
+  // "Illegal operator and value combination".
+  var SEARCH_QUERY = "query ($page: Int, $perPage: Int, $search: String, $sort: [MediaSort], $genreIn: [String], $tagIn: [String], $status: MediaStatus, $minScore: Int, $maxScore: Int, $startGreater: FuzzyDateInt, $startLesser: FuzzyDateInt, $adult: Boolean) { Page(page: $page, perPage: $perPage) { pageInfo { total currentPage lastPage hasNextPage } media(type: MANGA, format: NOVEL, search: $search, sort: $sort, genre_in: $genreIn, tag_in: $tagIn, status: $status, averageScore_greater: $minScore, averageScore_lesser: $maxScore, startDate_greater: $startGreater, startDate_lesser: $startLesser, isAdult: $adult) { id format status averageScore chapters volumes title { romaji english } coverImage { large medium } startDate { year } } } }";
 
-          const data = await response.json();
-          return data.data.Media.mediaListEntry;
-        } catch (error) {
-          console.error("[novel-tray] List entry error:", error);
-          throw error;
-        }
-      },
+  var DETAIL_QUERY = "query ($id: Int) { Media(id: $id, type: MANGA) { id siteUrl format status isAdult genres averageScore popularity chapters volumes source description(asHtml: false) bannerImage title { romaji english native } coverImage { extraLarge large medium } startDate { year month day } endDate { year month day } mediaListEntry { id status progress progressVolumes } characters(perPage: 12, sort: [ROLE, RELEVANCE]) { edges { role node { id name { full } image { medium } } } } staff(perPage: 8) { edges { role node { id name { full } image { medium } } } } relations { edges { relationType(version: 2) node { id type format title { romaji } coverImage { medium } } } } } }";
 
-      // Save or update media list entry
-      async saveMediaListEntry(operations, variables = {}) {
-        try {
-          const response = await ctx.fetch(this.baseUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              query: `mutation SaveMediaListEntry($operations: [MediaListEntryOperationsInput!]!) {
-                              SaveMediaListEntry(operations: $operations) {
-                                  id
-                                  status
-                                  score
-                                  progress
-                              }
-                          }`,
-              variables: {
-                operations: operations,
-                ...variables,
-              },
-            }),
-          });
+  var LIST_QUERY = "query ($userId: Int, $chunk: Int) { MediaListCollection(userId: $userId, type: MANGA, chunk: $chunk, perChunk: 500) { hasNextChunk lists { entries { id status progress progressVolumes media { id format status averageScore chapters volumes title { romaji english } coverImage { large medium } startDate { year } } } } } }";
 
-          const data = await response.json();
-          return data.data.SaveMediaListEntry;
-        } catch (error) {
-          console.error("[novel-tray] Save list entry error:", error);
-          throw error;
-        }
-      },
+  var SAVE_MUTATION = "mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int, $progressVolumes: Int) { SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress, progressVolumes: $progressVolumes) { id status progress progressVolumes } }";
 
-      // Remove media from list
-      async removeMediaFromList(mediaId, variables = {}) {
-        try {
-          const response = await ctx.fetch(this.baseUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              query: `mutation RemoveMediaFromList($mediaId: Int!) {
-                              DeleteMediaListEntry(mediaId: $mediaId) {
-                                  deleted
-                              }
-                          }`,
-              variables: {
-                mediaId: mediaId,
-                ...variables,
-              },
-            }),
-          });
+  var DELETE_MUTATION = "mutation ($id: Int) { DeleteMediaListEntry(id: $id) { deleted } }";
 
-          const data = await response.json();
-          return data.data.DeleteMediaListEntry;
-        } catch (error) {
-          console.error("[novel-tray] Remove from list error:", error);
-          throw error;
-        }
-      },
-    };
+  async function gql(query, variables) {
+    var headers = { "Content-Type": "application/json", "Accept": "application/json" };
+    if (TOKEN) headers["Authorization"] = "Bearer " + TOKEN;
+    var res = await fetch(ANILIST, {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify({ query: query, variables: variables || {} })
+    });
+    var json;
+    try {
+      json = await res.json();
+    } catch (err) {
+      throw new Error("AniList returned HTTP " + res.status);
+    }
+    if (json.errors && json.errors.length) {
+      if (res.status === 429) throw new Error("AniList rate limit reached, wait a minute and retry.");
+      throw new Error(json.errors[0].message);
+    }
+    return json.data;
+  }
 
-    // ---------------------------------------------------------------------------
-    // 2. STATE MANAGEMENT
-    // ---------------------------------------------------------------------------
+  // ------------------------------------------------------------------ state
+  var S = {
+    tab: "search",
+    results: [],
+    page: 1,
+    lastPage: 1,
+    total: 0,
+    loading: false,
+    genres: [],
+    tags: [],
+    allTags: [],
+    myList: null,
+    listFilter: "ALL",
+    viewerId: null,
+    current: null
+  };
 
-    const State = {
-      currentTab: ctx.state("Search"), // "Search" or "My List"
-      searchQuery: ctx.state(""),
-      searchResults: ctx.state([]),
-      selectedNovelId: ctx.state(null),
-      selectedNovelData: ctx.state(null),
-      userListType: ctx.state("username"), // username or id
-      userId: ctx.state(""),
-      isLoading: ctx.state(false),
+  // ---------------------------------------------------------------- helpers
+  function $(id) { return document.getElementById(id); }
 
-      // Search filter states
-      filters: ctx.state({
-        sortBy: "RELEVANCE",
-        sortOrder: "DESC",
-        genres: [],
-        tags: [],
-        seasons: [],
-        yearRangeStart: 2000,
-        yearRangeEnd: new Date().getFullYear() + 1,
-        statuses: [],
-        scores: [],
-        adult: false,
-        format: "NOVEL", // Fixed to novels only
-      }),
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
 
-      // My List states
-      myListNovels: ctx.state([]),
-      myListLoading: ctx.state(false),
-    };
-
-    // ---------------------------------------------------------------------------
-    // 3. TEMPLATE GENERATORS (UI Components)
-    // ---------------------------------------------------------------------------
-
-    const Templates = {
-      // Search results card
-      searchResultCard: (media) => `
-              <div class="novel-search-card" data-id="${media.id}">
-                  <img src="${media.coverImage.large || "https://via.placeholder.com/150"}" 
-                      alt="${media.title.romaji}"
-                      class="novel-search-card-image">
-                  <div class="novel-search-card-info">
-                      <h3 class="novel-search-card-title">${media.title.romaji}</h3>
-                      <p class="novel-search-card-format">${media.format} - ${media.status || "Unknown"}</p>
-                      ${media.averageScore ? `<span class="novel-search-card-score">${media.averageScore}%</span>` : ""}
-                  </div>
-              </div>
-          `,
-
-      // Novel details page header
-      novelDetailsHeader: (media) => `
-              <div class="novel-details-header">
-                  <img src="${media.coverImage.extraLarge || media.coverImage.large}" 
-                      alt="${media.title.romaji}"
-                      class="novel-details-cover">
-                  <div class="novel-details-info">
-                      <h1 class="novel-details-title">${media.title.romaji}</h1>
-                      ${media.title.english ? `<p class="novel-details-english">${media.title.english}</p>` : ""}
-                      <div class="novel-details-meta">
-                          <span class="novel-meta-item">Format: ${media.format}</span>
-                          ${media.startDate.year ? `<span class="novel-meta-item">Year: ${media.startDate.year}</span>` : ""}
-                          ${media.status ? `<span class="novel-meta-item">${media.status}</span>` : ""}
-                          ${media.averageScore ? `<span class="novel-meta-item">Rating: ${media.averageScore}%</span>` : ""}
-                      </div>
-                  </div>
-              </div>
-          `,
-
-      // Novel details content
-      novelDetailsContent: (media) => `
-              <div class="novel-details-content">
-                  ${media.description ? `<div class="novel-description">${media.description}</div>` : ""}
-                  
-                  <div class="novel-details-sections">
-                      ${media.studios && media.studios.edges.length > 0 ? this.generateStudioRow(media.studios.edges) : ""}
-                      ${media.characters && media.characters.edges.length > 0 ? `<div class="novel-section-title">Characters</div>${this.generateCharacterGrid(media.characters.edges)}` : ""}
-                  </div>
-
-                  <div class="novel-actions">
-                      <button id="novel-back-btn" class="novel-back-button">← Back to Search</button>
-                      ${media.id ? `<span id="novel-list-entry-status">List Status: Pending...</span>` : ""}
-                  </div>
-              </div>
-          `,
-
-      // Generate studio row
-      generateStudioRow: (studios) => `
-              <div class="novel-section-title">Studios/Publishers</div>
-              <div class="studio-grid">${studios
-                .map(
-                  (s) => `
-                  <span class="studio-badge" title="${s.node.name}">${s.node.name}</span>
-              `,
-                )
-                .join("")}</div>
-          `,
-
-      // Generate character grid
-      generateCharacterGrid: (characters) => `
-              <div class="character-grid">
-                  ${characters
-                    .map(
-                      (c) => `
-                      <div class="character-card" title="${c.node.name.full}">
-                          ${c.node.image.large ? `<img src="${c.node.image.large}" alt="${c.node.name.full}">` : ""}
-                          <span class="character-name">${c.node.name.full}</span>
-                          ${c.node.role ? `<span class="character-role">${c.node.role}</span>` : ""}
-                      </div>
-                  `,
-                    )
-                    .join("")}
-              </div>
-          `,
-
-      // Filter row component
-      filterRow: (label, options) => `
-              <div class="novel-filter-section">
-                  <label class="filter-label">${label}</label>
-                  ${options
-                    .map(
-                      (opt) => `
-                      <label class="filter-checkbox">
-                          <input type="checkbox" value="${opt}" data-filter="${label.toLowerCase()}">
-                          <span>${opt}</span>
-                      </label>
-                  `,
-                    )
-                    .join("")}
-              </div>
-          `,
-
-      // Status badge
-      statusBadge: (status) => `
-              <span class="status-badge ${status === "RELEASING" ? "releasing" : "other"}">
-                  ${status || "Unknown"}
-              </span>
-          `,
-
-      // Modal structure for overlay
-      modalStructure: () => `
-              <div id="novel-tray-overlay" class="novel-overlay">
-                  <div id="novel-tray-container" class="novel-tray-container">
-                      <div id="novel-tray-header" class="novel-tray-header">
-                          <span>📖 Novel Viewer</span>
-                          <button id="novel-close-btn" class="novel-close-button">×</button>
-                      </div>
-                      
-                      <div id="novel-tray-tabs" class="novel-tray-tabs">
-                          <button class="novel-tab novel-tab-active" data-tab="search">Search</button>
-                          <button class="novel-tab" data-tab="mylist">My List</button>
-                      </div>
-
-                      <div id="novel-tray-content" class="novel-tray-content">
-                          <!-- Content injected here -->
-                      </div>
-                  </div>
-              </div>
-          `,
-    };
-
-    // ---------------------------------------------------------------------------
-    // 4. UI RENDERING FUNCTIONS
-    // ---------------------------------------------------------------------------
-
-    async function renderSearchResults() {
-      console.log("[novel-tray] Rendering search results...");
-
-      const contentDiv = document.getElementById("novel-tray-content");
-      if (!contentDiv) return;
-
-      contentDiv.innerHTML = `
-              <div id="novel-search-container" class="novel-search-container">
-                  <h2>Search Results</h2>
-                  <div id="novel-search-results-grid" class="novel-search-results-grid"></div>
-              </div>
-          `;
-
-      const resultsGrid = document.getElementById("novel-search-results-grid");
-      if (!resultsGrid) return;
-
-      // Clear existing results and render new ones
-      resultsGrid.innerHTML = "";
-
-      const novels = State.searchResults.filter(
-        (m) =>
-          m.type === "NOVEL" ||
-          m.format === "LIGHT_NOVEL" ||
-          m.format === "NOVEL",
-      );
-
-      if (novels.length === 0) {
-        resultsGrid.innerHTML =
-          '<p class="novel-no-results">No novels found matching your search.</p>';
-        return;
-      }
-
-      novels.forEach((novel) => {
-        const card = Templates.searchResultCard(novel);
-        resultsGrid.insertAdjacentHTML("beforeend", card);
-
-        // Add click handler to view novel details
-        const cardEl = document.querySelector(`[data-id="${novel.id}"]`);
-        if (cardEl) {
-          cardEl.addEventListener("click", () => {
-            selectNovelForView(novel.id);
-          });
-        }
+  function el(tag, attrs, kids) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        var v = attrs[k];
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = v;
+        else if (k.slice(0, 2) === "on") node.addEventListener(k.slice(2), v);
+        else if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v);
       });
-
-      // Scroll to top
-      contentDiv.scrollTop = 0;
     }
+    (kids || []).forEach(function (c) {
+      if (c) node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+    });
+    return node;
+  }
 
-    async function renderMyList() {
-      console.log("[novel-tray] Rendering my list...");
+  function showError(msg) {
+    var box = $("error");
+    if (!msg) { box.classList.add("hidden"); box.textContent = ""; return; }
+    box.textContent = msg;
+    box.classList.remove("hidden");
+  }
 
-      const contentDiv = document.getElementById("novel-tray-content");
-      if (!contentDiv) return;
+  function titleOf(m) {
+    var t = (m && m.title) || {};
+    return t.romaji || t.english || "Untitled";
+  }
 
-      contentDiv.innerHTML = `
-              <div id="novel-mylist-container" class="novel-mylist-container">
-                  <h2>My Novels</h2>
-                  <div id="novel-mylist-grid" class="novel-mylist-grid"></div>
-              </div>
-          `;
+  function pretty(s) {
+    if (!s) return "";
+    var t = String(s).split("_").join(" ").toLowerCase();
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
 
-      const mylistGrid = document.getElementById("novel-mylist-grid");
-      if (!mylistGrid) return;
+  function plainText(html) {
+    if (!html) return "";
+    var s = String(html).split("<br>").join(NL).split("<br/>").join(NL).split("<br />").join(NL);
+    var doc = new DOMParser().parseFromString(s, "text/html");
+    return (doc.body.textContent || "").trim();
+  }
 
-      // Clear and render novels from list
-      mylistGrid.innerHTML = "";
+  function fmtDate(d) {
+    if (!d || !d.year) return "";
+    var out = String(d.year);
+    if (d.month) out += "-" + (d.month < 10 ? "0" : "") + d.month;
+    if (d.day) out += "-" + (d.day < 10 ? "0" : "") + d.day;
+    return out;
+  }
 
-      State.myListNovels.forEach((novel) => {
-        const card = Templates.searchResultCard(novel);
-        mylistGrid.insertAdjacentHTML("beforeend", card);
+  function showView(name) {
+    $("view-search").classList.toggle("hidden", name !== "search");
+    $("view-list").classList.toggle("hidden", name !== "list");
+    $("view-detail").classList.toggle("hidden", name !== "detail");
+    $("tab-search").classList.toggle("active", S.tab === "search");
+    $("tab-list").classList.toggle("active", S.tab === "list");
+  }
 
-        const cardEl = document.querySelector(`[data-id="${novel.id}"]`);
-        if (cardEl) {
-          cardEl.addEventListener("click", () => {
-            selectNovelForView(novel.id);
-          });
-        }
+  // ---------------------------------------------------------------- filters
+  function buildFilters() {
+    SORTS.forEach(function (s) { $("sort").appendChild(el("option", { value: s[0], text: s[1] })); });
+    MEDIA_STATUS.forEach(function (s) { $("status").appendChild(el("option", { value: s[0], text: s[1] })); });
 
-        // Show list entry status for this novel
-        const statusSpan = document.getElementById("novel-list-entry-status");
-        if (statusSpan && novel.mediaListEntry) {
-          const entry = novel.mediaListEntry;
-          statusSpan.textContent =
-            `Status: ${entry.status || "Pending"} ` +
-            (entry.progress ? `(Progress: ${entry.progress})` : "") +
-            (entry.rating ? `Rating: ${getRatingLabel(entry.rating)}` : "");
-        }
+    GENRES.forEach(function (g) {
+      var chip = el("span", { class: "chip", text: g });
+      chip.addEventListener("click", function () {
+        var i = S.genres.indexOf(g);
+        if (i === -1) { S.genres.push(g); chip.classList.add("on"); }
+        else { S.genres.splice(i, 1); chip.classList.remove("on"); }
       });
-
-      if (State.myListNovels.length === 0) {
-        mylistGrid.innerHTML =
-          '<p class="novel-no-results">No novels in your list yet.</p>';
-      }
-    }
-
-    async function renderNovelDetails(media) {
-      console.log("[novel-tray] Rendering novel details...");
-
-      const contentDiv = document.getElementById("novel-tray-content");
-      if (!contentDiv) return;
-
-      // Store current novel data
-      State.selectedNovelData = media;
-
-      let html = Templates.novelDetailsHeader(media);
-
-      if (media.chapters || media.volumes) {
-        html += `
-                  <div class="novel-chapter-info">
-                      ${media.chapters ? `<span>Chapters: ${media.chapters}</span>` : ""}
-                      ${media.volumes ? `<span>Volumes: ${media.volumes}</span>` : ""}
-                  </div>
-              `;
-      }
-
-      html += Templates.novelDetailsContent(media);
-
-      contentDiv.innerHTML = html;
-
-      // Add back button click handler
-      const backBtn = document.getElementById("novel-back-btn");
-      if (backBtn) {
-        backBtn.addEventListener("click", () => {
-          showTab(State.currentTab);
-        });
-      }
-
-      // Render list entry status
-      renderListEntryStatus(media.id, media.title.romaji);
-    }
-
-    // ---------------------------------------------------------------------------
-    // 5. TRAY ICON SETUP & EVENT HANDLERS
-    // ---------------------------------------------------------------------------
-
-    // Create tray icon
-    const tray = ctx.newTray({
-      tooltipText: "Novel Viewer - Anilist Novel Search & Tracker",
-      iconUrl: "https://via.placeholder.com/16/8A2BE2/ffffff?text=N", // Placeholder, can be replaced with actual logo
-      withContent: true,
-      isDrawer: false,
+      $("genre-chips").appendChild(chip);
     });
 
-    // Register tray click handler
-    tray.onClick(() => {
-      console.log("[novel-tray] Tray icon clicked");
-      openTray();
+    $("tag-input").addEventListener("change", addTagFromInput);
+    $("adult").addEventListener("change", fillTagList);
+    $("btn-search").addEventListener("click", function () { doSearch(1); });
+    $("btn-reset").addEventListener("click", resetFilters);
+    $("q").addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") doSearch(1);
+    });
+  }
+
+  function renderTagChips() {
+    var box = $("tag-chips");
+    clear(box);
+    S.tags.forEach(function (t) {
+      box.appendChild(el("span", {
+        class: "chip on",
+        text: t + "  x",
+        onclick: function () {
+          S.tags.splice(S.tags.indexOf(t), 1);
+          renderTagChips();
+        }
+      }));
+    });
+  }
+
+  function addTagFromInput() {
+    var inp = $("tag-input");
+    var v = inp.value.trim().toLowerCase();
+    if (!v) return;
+    var hit = S.allTags.filter(function (t) { return t.name.toLowerCase() === v; })[0];
+    if (hit && S.tags.indexOf(hit.name) === -1) {
+      S.tags.push(hit.name);
+      renderTagChips();
+    }
+    inp.value = "";
+  }
+
+  function fillTagList() {
+    var dl = $("tag-list");
+    clear(dl);
+    var adult = $("adult").checked;
+    S.allTags.forEach(function (t) {
+      if (!t.isAdult || adult) dl.appendChild(el("option", { value: t.name }));
+    });
+  }
+
+  async function loadTags() {
+    try {
+      var d = await gql("query { MediaTagCollection { name isAdult } }");
+      S.allTags = d.MediaTagCollection || [];
+      fillTagList();
+    } catch (err) {
+      console.error("tags", err);
+    }
+  }
+
+  function resetFilters() {
+    $("q").value = "";
+    $("sort").value = "POPULARITY_DESC";
+    $("status").value = "";
+    $("year-from").value = "";
+    $("year-to").value = "";
+    $("score-min").value = "";
+    $("score-max").value = "";
+    $("adult").checked = false;
+    $("tag-input").value = "";
+    S.genres = [];
+    S.tags = [];
+    Array.prototype.forEach.call($("genre-chips").children, function (c) { c.classList.remove("on"); });
+    renderTagChips();
+    fillTagList();
+    doSearch(1);
+  }
+
+  function buildSearchVars(page) {
+    var v = { page: page, perPage: PER_PAGE };
+    var q = $("q").value.trim();
+    if (q) v.search = q;
+
+    var sort = $("sort").value || "POPULARITY_DESC";
+    if (sort === "SEARCH_MATCH" && !q) sort = "POPULARITY_DESC";
+    v.sort = [sort];
+
+    if (S.genres.length) v.genreIn = S.genres.slice();
+    if (S.tags.length) v.tagIn = S.tags.slice();
+
+    var st = $("status").value;
+    if (st) v.status = st;
+
+    var mn = parseInt($("score-min").value, 10);
+    if (!isNaN(mn) && mn > 0) v.minScore = mn - 1;
+    var mx = parseInt($("score-max").value, 10);
+    if (!isNaN(mx) && mx < 100) v.maxScore = mx + 1;
+
+    // FuzzyDateInt = YYYYMMDD
+    var yf = parseInt($("year-from").value, 10);
+    if (!isNaN(yf)) v.startGreater = (yf - 1) * 10000 + 1231;
+    var yt = parseInt($("year-to").value, 10);
+    if (!isNaN(yt)) v.startLesser = (yt + 1) * 10000;
+
+    if (!$("adult").checked) v.adult = false;
+    return v;
+  }
+
+  // ----------------------------------------------------------------- search
+  async function doSearch(page) {
+    showError("");
+    S.loading = true;
+    renderGrid();
+    try {
+      var d = await gql(SEARCH_QUERY, buildSearchVars(page));
+      var p = d.Page;
+      S.results = p.media || [];
+      S.page = p.pageInfo.currentPage || 1;
+      S.lastPage = p.pageInfo.lastPage || 1;
+      S.total = p.pageInfo.total || 0;
+    } catch (err) {
+      S.results = [];
+      showError("Search failed: " + err.message);
+    }
+    S.loading = false;
+    renderGrid();
+  }
+
+  function card(m, entry) {
+    var t = titleOf(m);
+    var cover = el("div", { class: "cover" });
+    var url = m.coverImage && (m.coverImage.large || m.coverImage.medium);
+    if (url) cover.appendChild(el("img", { src: url, alt: t, loading: "lazy" }));
+    if (entry) cover.appendChild(el("span", { class: "badge", text: LIST_LABEL[entry.status] || entry.status }));
+
+    var meta = [];
+    if (m.startDate && m.startDate.year) meta.push(String(m.startDate.year));
+    if (m.averageScore) meta.push(m.averageScore + "%");
+
+    var kids = [el("div", { class: "title", text: t }), el("div", { class: "meta", text: meta.join(" • ") })];
+    if (entry) {
+      var prog = "Ch. " + (entry.progress || 0) + (m.chapters ? "/" + m.chapters : "");
+      if (entry.progressVolumes || m.volumes) {
+        prog += " • Vol. " + (entry.progressVolumes || 0) + (m.volumes ? "/" + m.volumes : "");
+      }
+      kids.push(el("div", { class: "meta", text: prog }));
+    }
+
+    return el("div", { class: "card", onclick: function () { openDetail(m.id); } }, [cover, el("div", { class: "info" }, kids)]);
+  }
+
+  function renderGrid() {
+    var grid = $("grid");
+    var pager = $("pager");
+    clear(grid);
+    clear(pager);
+
+    if (S.loading) {
+      grid.appendChild(el("div", { class: "hint", text: "Loading..." }));
+      return;
+    }
+    if (!S.results.length) {
+      grid.appendChild(el("div", { class: "hint", text: "No novels found." }));
+      return;
+    }
+    S.results.forEach(function (m) {
+      grid.appendChild(card(m, S.myList ? S.myList[m.id] : null));
     });
 
-    // Register close button click
-    document.addEventListener("DOMContentLoaded", () => {
-      const closeBtn = document.getElementById("novel-close-btn");
-      if (closeBtn) {
-        closeBtn.addEventListener("click", () => {
-          tray.close();
-        });
-      }
-    });
+    pager.appendChild(el("button", {
+      class: "btn", text: "← Prev", disabled: S.page <= 1,
+      onclick: function () { doSearch(S.page - 1); }
+    }));
+    pager.appendChild(el("span", { class: "sub", text: "Page " + S.page + " of " + S.lastPage + " • " + S.total + " results" }));
+    pager.appendChild(el("button", {
+      class: "btn", text: "Next →", disabled: S.page >= S.lastPage,
+      onclick: function () { doSearch(S.page + 1); }
+    }));
+  }
 
-    function openTray() {
-      console.log("[novel-tray] Opening tray overlay");
+  // ---------------------------------------------------------------- my list
+  async function loadMyList() {
+    if (!TOKEN) throw new Error(NO_TOKEN);
 
-      // Build the overlay HTML
-      const overlay = document.getElementById("novel-tray-overlay");
-      if (!overlay) return;
-
-      overlay.innerHTML = Templates.modalStructure();
-
-      // Add search tab content
-      addSearchTabContent();
-      // Add my list tab content
-      addMyListTabContent();
-
-      // Bind search filter event handlers
-      bindSearchFilterHandlers();
-
-      // Bind my list action handlers
-      bindMyListHandlers();
-
-      // Initially show Search tab
-      showTab("search");
+    if (!S.viewerId) {
+      var v = await gql("query { Viewer { id name } }");
+      S.viewerId = v.Viewer.id;
     }
 
-    function addSearchTabContent() {
-      const contentDiv = document.getElementById("novel-tray-content");
-      if (!contentDiv) return;
-
-      contentDiv.innerHTML = `
-              <div id="novel-search-container" class="novel-search-container">
-                  <h2>Search Novels</h2>
-                  
-                  <!-- Search Input -->
-                  <div class="novel-search-form">
-                      <input type="text" 
-                            id="novel-search-input" 
-                            placeholder="Search novels..."
-                            class="novel-search-input"
-                            autocomplete="off">
-                      <button id="novel-search-btn" class="novel-search-button">🔍</button>
-                  </div>
-
-                  <!-- Filters -->
-                  <div id="novel-filters-section" class="novel-filters-section"></div>
-
-                  <!-- Results Grid -->
-                  <div id="novel-search-results-grid" class="novel-search-results-grid"></div>
-              </div>
-          `;
-
-      // Render filters initially
-      renderFilters("genres");
-    }
-
-    function addMyListTabContent() {
-      const contentDiv = document.getElementById("novel-tray-content");
-      if (!contentDiv) return;
-
-      contentDiv.innerHTML = `
-              <div id="novel-mylist-container" class="novel-mylist-container">
-                  <h2>My Novels</h2>
-                  
-                  <!-- Filter by status -->
-                  <div class="novel-mylist-filters">
-                      <select id="novel-mylist-status-filter" class="novel-select" style="width: 200px;">
-                          <option value="">All Statuses</option>
-                          <option value="CURRENT">Currently Reading</option>
-                          <option value="COMPLETED">Completed</option>
-                          <option value="DROPPED">Dropped</option>
-                          <option value="PLANNING">Plan to Read</option>
-                      </select>
-                      <button id="novel-mylist-load-btn" class="novel-button novel-primary">Load My List</button>
-                      <button id="novel-mylist-clear-btn" class="novel-button" style="margin-left: 10px;">🗑 Clear</button>
-                  </div>
-
-                  <!-- My List Grid -->
-                  <div id="novel-mylist-grid" class="novel-mylist-grid"></div>
-              </div>
-          `;
-    }
-
-    // ---------------------------------------------------------------------------
-    // 6. FILTER RENDERING & MANAGEMENT
-    // ---------------------------------------------------------------------------
-
-    function renderFilters(filterType) {
-      const filtersSection = document.getElementById("novel-filters-section");
-      if (!filtersSection) return;
-
-      let html = `<h3 class="novel-filter-header">Filters</h3>`;
-
-      // Sort By dropdown
-      html += `
-              <div class="novel-filter-row">
-                  <label>Sort By:</label>
-                  <select id="novel-sort-by" class="novel-select">
-                      <option value="RELEVANCE">Relevance</option>
-                      <option value="POPULARITY">Popularity</option>
-                      <option value="SCORE">Score</option>
-                      <option value="TITLEROMAJI">Title (A-Z)</option>
-                  </select>
-              </div>
-          `;
-
-      // Genre checkboxes
-      const genres = [
-        "ACTION",
-        "ADVENTURE",
-        "COMEDY",
-        "DRAMA",
-        "ECCHI",
-        "HORIZON",
-        "HORROR",
-        "ISEKAI",
-        "MAGIC",
-        "MAHOU_SHOUJO",
-        "MECHA",
-        "MILITARY",
-        "MUSIC",
-        "MYSTERY",
-        "PSYCHOLOGICAL",
-        "ROMANCE",
-        "SCI_FI",
-        "SLICE_OF_LIFE",
-        "SPACE",
-        "SPORTS",
-        "SUPERNATURAL",
-        "THRILLER",
-      ];
-
-      html += Templates.filterRow("Genres", genres);
-
-      // Status checkboxes
-      const statuses = [
-        "UNRELEASED",
-        "RELEASING",
-        "FINISHED",
-        "CANCELLED",
-        "HIATUS",
-      ];
-      html += Templates.filterRow("Status", statuses);
-
-      // Season checkboxes
-      const seasons = ["WINTER", "SPRING", "SUMMER", "FALL"];
-      html += Templates.filterRow("Season", seasons);
-
-      // Year range
-      html += `
-              <div class="novel-filter-row">
-                  <label>Year Range:</label>
-                  <input type="number" id="novel-year-start" min="1900" max="${new Date().getFullYear() + 1}" 
-                        value="2000" class="novel-input" placeholder="Start Year">
-                  <span>-</span>
-                  <input type="number" id="novel-year-end" min="${new Date().getFullYear() - 1}" max="${new Date().getFullYear() + 1}" 
-                        value="${new Date().getFullYear() + 1}" class="novel-input" placeholder="End Year">
-              </div>
-          `;
-
-      // Adult toggle
-      html += `
-              <div class="novel-filter-row">
-                  <label>
-                      <input type="checkbox" id="novel-adult-toggle"> 
-                      Include Mature Content
-                  </label>
-              </div>
-          `;
-
-      // Clear button
-      html += `<button id="novel-clear-filters-btn" class="novel-button">🗑 Clear Filters</button>`;
-
-      filtersSection.innerHTML = html;
-    }
-
-    function bindSearchFilterHandlers() {
-      // Search input
-      const searchInput = document.getElementById("novel-search-input");
-      if (searchInput) {
-        searchInput.addEventListener(
-          "input",
-          debounce((e) => {
-            State.searchQuery = e.target.value;
-            performSearch();
-          }, 500),
-        );
-
-        searchInput.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            performSearch();
-            e.preventDefault();
-          }
-        });
-      }
-
-      // Search button
-      const searchBtn = document.getElementById("novel-search-btn");
-      if (searchBtn) {
-        searchBtn.addEventListener("click", () => {
-          performSearch();
-        });
-      }
-
-      // Sort by dropdown
-      const sortBySelect = document.getElementById("novel-sort-by");
-      if (sortBySelect) {
-        sortBySelect.addEventListener("change", (e) => {
-          State.filters.sortBy = e.target.value;
-        });
-      }
-
-      // Year inputs
-      const yearStart = document.getElementById("novel-year-start");
-      const yearEnd = document.getElementById("novel-year-end");
-
-      if (yearStart) {
-        yearStart.addEventListener("input", (e) => {
-          State.filters.yearRangeStart = parseInt(e.target.value) || 2000;
-        });
-      }
-      if (yearEnd) {
-        yearEnd.addEventListener("input", (e) => {
-          State.filters.yearRangeEnd =
-            parseInt(e.target.value) || new Date().getFullYear() + 1;
-        });
-      }
-
-      // Adult toggle
-      const adultToggle = document.getElementById("novel-adult-toggle");
-      if (adultToggle) {
-        adultToggle.addEventListener("change", (e) => {
-          State.filters.adult = e.target.checked;
-        });
-      }
-
-      // Clear filters button
-      const clearFiltersBtn = document.getElementById("novel-clear-filters-btn");
-      if (clearFiltersBtn) {
-        clearFiltersBtn.addEventListener("click", () => {
-          // Reset filters
-          State.filters = {
-            sortBy: "RELEVANCE",
-            sortOrder: "DESC",
-            genres: [],
-            tags: [],
-            seasons: [],
-            yearRangeStart: 2000,
-            yearRangeEnd: new Date().getFullYear() + 1,
-            statuses: [],
-            scores: [],
-            adult: false,
-            format: "NOVEL",
-          };
-
-          // Reset UI
-          searchInput.value = "";
-          sortBySelect.value = "RELEVANCE";
-          yearStart.value = 2000;
-          yearEnd.value = new Date().getFullYear() + 1;
-          adultToggle.checked = false;
-
-          performSearch();
-        });
-      }
-    }
-
-    // ---------------------------------------------------------------------------
-    // 7. MY LIST HANDLERS
-    // ---------------------------------------------------------------------------
-
-    function bindMyListHandlers() {
-      const loadBtn = document.getElementById("novel-mylist-load-btn");
-      if (loadBtn) {
-        loadBtn.addEventListener("click", async () => {
-          await loadMyList();
-        });
-      }
-
-      const statusFilter = document.getElementById("novel-mylist-status-filter");
-      if (statusFilter) {
-        statusFilter.addEventListener("change", async (e) => {
-          const filterValue = e.target.value;
-          // Add filter value to URL params or state
-          localStorage.setItem("novel_mylist_status_filter", filterValue);
-
-          await loadMyList();
-        });
-      }
-
-      const clearBtn = document.getElementById("novel-mylist-clear-btn");
-      if (clearBtn) {
-        clearBtn.addEventListener("click", async () => {
-          localStorage.removeItem("novel_mylist_status_filter");
-          statusFilter.value = "";
-          await loadMyList();
-        });
-      }
-    }
-
-    async function loadMyList() {
-      console.log("[novel-tray] Loading my list...");
-
-      State.myListLoading = true;
-
-      try {
-        // Try to get user ID first
-        if (!State.userId) {
-          const response = await ctx.fetch("https://graphql.anilist.co", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              query: `query { Viewer { id username } }`,
-            }),
-          });
-
-          const data = await response.json();
-          State.userId = data.data.Viewer.id;
-        }
-
-        // Get media list collection for novels
-        const result = await Anilist.getMediaListCollection(State.userListType, {
-          userId: State.userId,
-        });
-
-        const lists = result.lists || [];
-
-        // Filter to only include novels (exclude anime/manga)
-        const novels = [];
-        for (const list of lists) {
-          list.entries.forEach((entry) => {
-            if (entry.type === "NOVEL" || entry.type === "LIGHT_NOVEL") {
-              novels.push({
-                ...entry.media,
-                mediaListEntry: entry,
-              });
-            }
-          });
-        }
-
-        State.myListNovels = novels;
-
-        // Render
-        renderMyList();
-      } catch (error) {
-        console.error("[novel-tray] Failed to load my list:", error);
-        alert(
-          "Failed to load your novel list. Please make sure you are logged into AniList.",
-        );
-      } finally {
-        State.myListLoading = false;
-      }
-    }
-
-    // ---------------------------------------------------------------------------
-    // 8. CORE FUNCTIONS
-    // ---------------------------------------------------------------------------
-
-    async function performSearch() {
-      console.log("[novel-tray] Performing search...");
-
-      const query = State.searchQuery.trim();
-      if (!query) {
-        renderSearchResults([]);
-        return;
-      }
-
-      State.isLoading = true;
-
-      try {
-        // Apply filters to variables
-        const variables = {
-          format: "NOVEL",
-        };
-
-        // Add sortBy if needed (requires separate query or using sort parameter)
-        if (State.filters.sortBy !== "RELEVANCE") {
-          // For simplicity, we'll just search with basic params
-          // In a full implementation, would need to handle sort in query builder
-        }
-
-        const results = await Anilist.searchMedia(query, variables);
-
-        // Filter by format (novels only)
-        State.searchResults = results || [];
-
-        renderSearchResults();
-      } catch (error) {
-        console.error("[novel-tray] Search failed:", error);
-      } finally {
-        State.isLoading = false;
-      }
-    }
-
-    async function selectNovelForView(mediaId) {
-      console.log("[novel-tray] Selecting novel for view, ID:", mediaId);
-
-      try {
-        const media = await Anilist.getMediaDetails(mediaId);
-
-        if (media) {
-          // Check if it's a novel format
-          if (
-            media.type === "NOVEL" ||
-            media.format === "LIGHT_NOVEL" ||
-            media.format === "NOVEL"
-          ) {
-            renderNovelDetails(media);
-            State.selectedNovelId = mediaId;
-          } else {
-            alert("This is not a novel format.");
-          }
-        }
-      } catch (error) {
-        console.error("[novel-tray] Failed to load novel details:", error);
-      }
-    }
-
-    // Helper function to get rating label
-    function getRatingLabel(rating) {
-      const ratings = {
-        None: "None",
-        NoneWithNoPlot: "None with No Plot",
-        NoneWithPoorPlot: "None with Poor Plot",
-        Mild: "Mild",
-        Moderate: "Moderate",
-        Severe: "Severe",
-        Gore: "Gore",
-        Sexual: "Sexual",
-        Violence: "Violence",
-      };
-      return ratings[rating] || rating;
-    }
-
-    async function renderListEntryStatus(mediaId, novelTitle) {
-      try {
-        const entry = await Anilist.getOrCreateListEntry(mediaId);
-
-        const statusSpan = document.getElementById("novel-list-entry-status");
-        if (statusSpan && entry) {
-          let statusText = `Status: ${entry.status || "Pending"}`;
-
-          if (entry.progress) {
-            statusText += ` (Progress: ${entry.progress})`;
-          }
-
-          if (entry.rating) {
-            statusText += ` | Rating: ${getRatingLabel(entry.rating)}`;
-          }
-
-          statusSpan.textContent = statusText;
-        }
-      } catch (error) {
-        console.error("[novel-tray] Failed to get list entry status:", error);
-      }
-    }
-
-    // Helper function to get current media ID from URL for context switching
-    async function loadCurrentMedia() {
-      const urlParams = new URLSearchParams(window.location.search);
-      const mediaId = urlParams.get("id");
-
-      if (mediaId) {
-        try {
-          const media = await Anilist.getMediaDetails(mediaId);
-          if (
-            media &&
-            (media.type === "NOVEL" ||
-              media.format === "LIGHT_NOVEL" ||
-              media.format === "NOVEL")
-          ) {
-            renderNovelDetails(media);
-          }
-        } catch (error) {
-          console.error("[novel-tray] Failed to load current media:", error);
-        }
-      }
-    }
-
-    // Helper function to debounce search input
-    function debounce(func, wait) {
-      let timeout;
-      return function executedFunction(...args) {
-        const later = () => {
-          clearTimeout(timeout);
-          func(...args);
-        };
-        clearTimeout(timeout);
-        timeout = setTimeout(later, wait);
-      };
-    }
-
-    // Helper function to show tabs
-    function showTab(tabName) {
-      State.currentTab = tabName;
-
-      const tabs = document.querySelectorAll(".novel-tab");
-      tabs.forEach((t) => t.classList.remove("novel-tab-active"));
-
-      if (tabName === "search") {
-        document
-          .querySelector('.novel-tab[data-tab="search"]')
-          .classList.add("novel-tab-active");
-        addSearchTabContent();
-      } else if (tabName === "mylist") {
-        document
-          .querySelector('.novel-tab[data-tab="mylist"]')
-          .classList.add("novel-tab-active");
-        addMyListTabContent();
-      }
-    }
-
-    // Bind tab clicks
-    document.addEventListener("DOMContentLoaded", () => {
-      const tabs = document.querySelectorAll(".novel-tab");
-      tabs.forEach((tab) => {
-        tab.addEventListener("click", (e) => {
-          showTab(e.currentTarget.dataset.tab);
+    var map = {};
+    var chunk = 1;
+    while (true) {
+      var d = await gql(LIST_QUERY, { userId: S.viewerId, chunk: chunk });
+      var col = d.MediaListCollection;
+      ((col && col.lists) || []).forEach(function (list) {
+        (list.entries || []).forEach(function (e) {
+          // novels live in the MANGA list with format NOVEL
+          if (e.media && e.media.format === "NOVEL") map[e.media.id] = e;
         });
       });
+      if (!col || !col.hasNextChunk) break;
+      chunk++;
+    }
+    S.myList = map;
+  }
 
-      // Close button
-      const closeBtn = document.getElementById("novel-close-btn");
-      if (closeBtn) {
-        closeBtn.addEventListener("click", () => {
-          tray.close();
-        });
-      }
+  async function refreshList() {
+    showError("");
+    try {
+      await loadMyList();
+    } catch (err) {
+      showError("Could not load your list: " + err.message);
+    }
+    renderList();
+    renderGrid();
+  }
 
-      // Load current media from URL
-      loadCurrentMedia();
+  function renderList() {
+    var bar = $("list-bar");
+    var grid = $("list-grid");
+    clear(bar);
+    clear(grid);
+
+    if (!TOKEN) {
+      grid.appendChild(el("div", { class: "hint", text: NO_TOKEN }));
+      return;
+    }
+    if (!S.myList) {
+      grid.appendChild(el("div", { class: "hint", text: "Loading your list..." }));
+      return;
+    }
+
+    var entries = Object.keys(S.myList).map(function (k) { return S.myList[k]; });
+    var filters = [["ALL", "All"]].concat(LIST_STATUS).concat([["REPEATING", "Rereading"]]);
+    filters.forEach(function (f) {
+      var n = f[0] === "ALL" ? entries.length : entries.filter(function (e) { return e.status === f[0]; }).length;
+      if (f[0] === "REPEATING" && n === 0) return;
+      bar.appendChild(el("span", {
+        class: "chip" + (S.listFilter === f[0] ? " on" : ""),
+        text: f[1] + " (" + n + ")",
+        onclick: function () { S.listFilter = f[0]; renderList(); }
+      }));
     });
+    bar.appendChild(el("button", { class: "btn", text: "Refresh", onclick: refreshList }));
 
-    console.log("[novel-tray] Plugin initialized and loaded");
+    var shown = entries.filter(function (e) { return S.listFilter === "ALL" || e.status === S.listFilter; });
+    shown.sort(function (a, b) { return titleOf(a.media).localeCompare(titleOf(b.media)); });
+
+    if (!shown.length) {
+      grid.appendChild(el("div", { class: "hint", text: "No novels here yet." }));
+      return;
+    }
+    shown.forEach(function (e) { grid.appendChild(card(e.media, e)); });
+  }
+
+  // ----------------------------------------------------------------- detail
+  function backFromDetail() {
+    S.current = null;
+    showView(S.tab);
+  }
+
+  async function openDetail(id) {
+    showError("");
+    showView("detail");
+    var box = $("view-detail");
+    clear(box);
+    box.appendChild(el("div", { class: "hint", text: "Loading..." }));
+    window.scrollTo(0, 0);
+    try { box.scrollIntoView(); } catch (err) { /* ignore */ }
+    try {
+      var d = await gql(DETAIL_QUERY, { id: id });
+      S.current = d.Media;
+      renderDetail();
+    } catch (err) {
+      showError("Could not load novel: " + err.message);
+      backFromDetail();
+    }
+  }
+
+  async function save(fields) {
+    var m = S.current;
+    showError("");
+    var vars = { mediaId: m.id };
+    Object.keys(fields).forEach(function (k) { vars[k] = fields[k]; });
+    try {
+      var d = await gql(SAVE_MUTATION, vars);
+      var e = d.SaveMediaListEntry;
+      m.mediaListEntry = { id: e.id, status: e.status, progress: e.progress, progressVolumes: e.progressVolumes };
+      if (S.myList) {
+        S.myList[m.id] = { id: e.id, status: e.status, progress: e.progress, progressVolumes: e.progressVolumes, media: m };
+      }
+      renderDetail();
+      renderGrid();
+      renderList();
+    } catch (err) {
+      showError("Could not update your list: " + err.message);
+    }
+  }
+
+  async function removeEntry() {
+    var m = S.current;
+    if (!m || !m.mediaListEntry) return;
+    showError("");
+    try {
+      await gql(DELETE_MUTATION, { id: m.mediaListEntry.id });
+      m.mediaListEntry = null;
+      if (S.myList) delete S.myList[m.id];
+      renderDetail();
+      renderGrid();
+      renderList();
+    } catch (err) {
+      showError("Could not remove the entry: " + err.message);
+    }
+  }
+
+  function bump(field, delta, total, current) {
+    var next = current + delta;
+    if (next < 0) next = 0;
+    if (total && next > total) next = total;
+    if (next === current) return;
+    var f = {};
+    f[field] = next;
+    if (!S.current.mediaListEntry) f.status = "CURRENT";
+    save(f);
+  }
+
+  function stepper(label, field, total, current) {
+    return el("div", { class: "stepper" }, [
+      el("span", { class: "sub", text: label }),
+      el("button", { class: "btn", text: "−", onclick: function () { bump(field, -1, total, current); } }),
+      el("strong", { text: current + (total ? " / " + total : "") }),
+      el("button", { class: "btn", text: "+", onclick: function () { bump(field, 1, total, current); } })
+    ]);
+  }
+
+  function peopleGrid(edges) {
+    var grid = el("div", { class: "people" });
+    edges.forEach(function (e) {
+      var kids = [];
+      if (e.node.image && e.node.image.medium) kids.push(el("img", { src: e.node.image.medium, alt: e.node.name.full, loading: "lazy" }));
+      var label = e.node.name.full + (e.role ? " (" + pretty(e.role) + ")" : "");
+      kids.push(el("div", { text: label }));
+      grid.appendChild(el("div", { class: "person" }, kids));
+    });
+    return grid;
+  }
+
+  function renderDetail() {
+    var m = S.current;
+    var box = $("view-detail");
+    clear(box);
+    if (!m) return;
+    var entry = m.mediaListEntry;
+
+    box.appendChild(el("div", { class: "page" }, [el("button", { class: "btn", text: "← Back", onclick: backFromDetail })]));
+
+    var banner = el("div", { class: "banner" });
+    if (m.bannerImage) banner.style.backgroundImage = "url(" + m.bannerImage + ")";
+    box.appendChild(banner);
+
+    // header
+    var coverUrl = m.coverImage && (m.coverImage.extraLarge || m.coverImage.large);
+    var head = el("div", { class: "d-head" });
+    if (coverUrl) head.appendChild(el("img", { class: "d-cover", src: coverUrl, alt: titleOf(m) }));
+
+    var main = el("div", { class: "d-main" });
+    main.appendChild(el("h1", { text: titleOf(m) }));
+    if (m.title.english && m.title.english !== m.title.romaji) main.appendChild(el("div", { class: "sub", text: m.title.english }));
+    if (m.title.native) main.appendChild(el("div", { class: "sub", text: m.title.native }));
+
+    var chips = el("div", { class: "chips", style: "margin-top:12px" });
+    var facts = [];
+    if (m.status) facts.push(pretty(m.status));
+    if (m.startDate && m.startDate.year) facts.push("Started " + fmtDate(m.startDate));
+    if (m.endDate && m.endDate.year) facts.push("Ended " + fmtDate(m.endDate));
+    if (m.chapters) facts.push(m.chapters + " chapters");
+    if (m.volumes) facts.push(m.volumes + " volumes");
+    if (m.averageScore) facts.push(m.averageScore + "% average");
+    if (m.popularity) facts.push(m.popularity + " readers");
+    if (m.source) facts.push("Source: " + pretty(m.source));
+    facts.forEach(function (f) { chips.appendChild(el("span", { class: "tag", text: f })); });
+    main.appendChild(chips);
+
+    if (m.genres && m.genres.length) {
+      var g = el("div", { class: "chips", style: "margin-top:8px" });
+      m.genres.forEach(function (x) { g.appendChild(el("span", { class: "chip", text: x })); });
+      main.appendChild(g);
+    }
+
+    var aniUrl = m.siteUrl || ("https://anilist.co/manga/" + m.id);
+    main.appendChild(el("div", { class: "extlink" }, [
+      el("a", { class: "btn", href: aniUrl, target: "_blank", rel: "noopener noreferrer", text: "Open on AniList ↗" }),
+      el("span", { class: "sub", text: aniUrl })
+    ]));
+
+    var desc = plainText(m.description);
+    if (desc) main.appendChild(el("div", { class: "desc", text: desc }));
+
+    // list controls
+    var panel = el("div", { class: "panel" });
+    panel.appendChild(el("strong", { text: "Your list" }));
+    if (!TOKEN) {
+      panel.appendChild(el("div", { class: "sub", text: NO_TOKEN }));
+    } else {
+      var cur = entry ? (LIST_LABEL[entry.status] || entry.status) : "Not in your list";
+      panel.appendChild(el("div", { class: "sub", text: "Status: " + cur }));
+
+      var row = el("div", { class: "chips" });
+      LIST_STATUS.forEach(function (s) {
+        row.appendChild(el("button", {
+          class: "btn" + (entry && entry.status === s[0] ? " primary" : ""),
+          text: s[1],
+          onclick: function () { save({ status: s[0] }); }
+        }));
+      });
+      panel.appendChild(row);
+
+      panel.appendChild(stepper("Chapters", "progress", m.chapters, entry ? entry.progress || 0 : 0));
+      panel.appendChild(stepper("Volumes", "progressVolumes", m.volumes, entry ? entry.progressVolumes || 0 : 0));
+
+      if (entry) {
+        panel.appendChild(el("div", {}, [el("button", { class: "btn danger", text: "Remove from list", onclick: removeEntry })]));
+      }
+    }
+    main.appendChild(panel);
+
+    head.appendChild(main);
+    box.appendChild(head);
+
+    // extra sections
+    var sec = el("div", { class: "section" });
+
+    var chars = (m.characters && m.characters.edges) || [];
+    if (chars.length) {
+      sec.appendChild(el("h2", { text: "Characters" }));
+      sec.appendChild(peopleGrid(chars));
+    }
+
+    var staff = (m.staff && m.staff.edges) || [];
+    if (staff.length) {
+      sec.appendChild(el("h2", { text: "Staff" }));
+      sec.appendChild(peopleGrid(staff));
+    }
+
+    var rels = ((m.relations && m.relations.edges) || []).filter(function (e) { return e.node && e.node.type === "MANGA"; });
+    if (rels.length) {
+      sec.appendChild(el("h2", { text: "Related" }));
+      var rg = el("div", { class: "people" });
+      rels.forEach(function (e) {
+        var n = e.node;
+        var isNovel = n.format === "NOVEL";
+        var kids = [];
+        if (n.coverImage && n.coverImage.medium) kids.push(el("img", { src: n.coverImage.medium, alt: titleOf(n), loading: "lazy" }));
+        kids.push(el("div", { text: pretty(e.relationType) + ": " + titleOf(n) + (n.format ? " (" + pretty(n.format) + ")" : "") }));
+        var attrs = { class: "person" + (isNovel ? " click" : "") };
+        if (isNovel) attrs.onclick = function () { openDetail(n.id); };
+        rg.appendChild(el("div", attrs, kids));
+      });
+      sec.appendChild(rg);
+    }
+
+    box.appendChild(sec);
+  }
+
+  // ------------------------------------------------------------------ start
+  $("tab-search").addEventListener("click", function () {
+    S.tab = "search";
+    showView("search");
   });
+
+  $("tab-list").addEventListener("click", function () {
+    S.tab = "list";
+    showView("list");
+    renderList();
+    if (TOKEN && !S.myList) refreshList();
+  });
+
+  buildFilters();
+  showView("search");
+  renderGrid();
+
+  if (!TOKEN) {
+    $("notice").textContent = NO_TOKEN;
+    $("notice").classList.remove("hidden");
+  }
+
+  loadTags();
+  var listLoad = TOKEN
+    ? loadMyList().catch(function (err) { showError("Could not load your list: " + err.message); })
+    : Promise.resolve();
+  doSearch(1);
+  listLoad.then(function () { renderGrid(); renderList(); });
+})();
+</script>
+</body>
+</html>`
+
+        const webview = ctx.newWebview({
+            slot: "screen",
+            fullWidth: true,
+            autoHeight: true,
+            sidebar: {
+                label: "Novels",
+                icon: ICON,
+            },
+        })
+
+        // Reads the AniList token and, when it cannot, says exactly why.
+        function readToken() {
+            if (typeof $database === "undefined" || !$database || !$database.anilist) {
+                return {
+                    token: "",
+                    reason: "$database is not available, so the 'database' permission is not active for the installed extension. Update the installed manifest (scopes: database + anilist-token), then reload the extension and accept the permissions.",
+                }
+            }
+            try {
+                const t = $database.anilist.getToken()
+                const token = t ? String(t) : ""
+                if (token) return { token: token, reason: "" }
+                return {
+                    token: "",
+                    reason: "Seanime returned an empty token. Make sure you are logged in to AniList in Seanime, then reload the extension.",
+                }
+            } catch (e) {
+                return {
+                    token: "",
+                    reason: "Reading the token failed (" + (e && e.message ? e.message : e) + "). The 'anilist-token' permission is probably missing: update the installed manifest and accept the permissions.",
+                }
+            }
+        }
+
+        // Safe to put inside a <script>: JSON string with "<" escaped.
+        function jsString(s) {
+            return JSON.stringify(String(s)).split("<").join("\\u003c")
+        }
+
+        let auth = readToken()
+        if (!auth.token) console.warn(TAG, "no AniList token:", auth.reason)
+
+        webview.setContent(() => {
+            // Try again every time the page is opened (login / permissions may have changed).
+            if (!auth.token) {
+                auth = readToken()
+                if (!auth.token) console.warn(TAG, "no AniList token:", auth.reason)
+            }
+            // A function replacer avoids "$" patterns in the replacement string.
+            return PAGE_HTML
+                .replace("__ANILIST_TOKEN__", () => jsString(auth.token))
+                .replace("__TOKEN_REASON__", () => jsString(auth.reason))
+        })
+
+        console.log(TAG, "ready")
+    })
+}
