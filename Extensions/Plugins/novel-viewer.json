@@ -1,7 +1,7 @@
 {
   "id": "novel-viewer",
   "name": "Novel Viewer",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "manifestURI": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/refs/heads/main/Extensions/Plugins/novel-viewer.json",
   "language": "javascript",
   "type": "plugin",
