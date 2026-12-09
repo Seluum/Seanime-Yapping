@@ -14,9 +14,9 @@
  *
  * The page talks to AniList directly with your AniList token.
  *
- * Optional link with the "Chronological Order" plugin: when it is installed and enabled, the
- * details page gets a "Read order" button, and novels clicked in its map open here.
- * Without it nothing changes: there is simply no Read order button.
+ * Link with the "Chronological Order" plugin: the details page always has a "Read order" button.
+ * It opens that plugin's map, so it only does something when the plugin is installed. Novels
+ * clicked in the map open here.
  *
  * Manifest "plugin" block:
  *   "permissions": {
@@ -33,9 +33,6 @@ function init() {
     const TAG = "[novel-viewer]";
     const SELF = "novel-viewer";
     const PEER = "chronological-order";
-    const BEACON_PREFIX = "seanime-ext-";
-    const BEACON_TTL = 30000;
-    const BEACON_EVERY = 10000;
 
     const ICON =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" ' +
@@ -264,7 +261,6 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     listFilter: "ALL",
     viewerId: null,
     listFailed: false,
-    orderAvailable: false,
     handledSeq: 0,
     current: null
   };
@@ -827,9 +823,12 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     var linkKids = [
       el("a", { class: "btn", href: aniUrl, target: "_blank", rel: "noopener noreferrer", text: "Open on AniList ↗" })
     ];
-    if (S.orderAvailable) {
-      linkKids.push(el("button", { class: "btn", text: "Read order", onclick: function () { openOrder(m); } }));
-    }
+    linkKids.push(el("button", {
+      class: "btn",
+      text: "Read order",
+      title: "Opens the Chronological Order extension (it has to be installed)",
+      onclick: function () { openOrder(m); }
+    }));
     linkKids.push(el("span", { class: "sub", text: aniUrl }));
     main.appendChild(el("div", { class: "extlink" }, linkKids));
 
@@ -944,7 +943,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
   doSearch(1);
   listLoad.then(function () { renderGrid(); renderList(); });
 
-  // ---- link with the plugin: Chronological Order availability, "open this novel" requests
+  // ---- link with the plugin: "open this novel" requests (from the Chronological Order map)
   function openOrder(m) {
     if (window.webview && typeof window.webview.send === "function") {
       window.webview.send("open-order", { id: m.id });
@@ -955,11 +954,6 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
 
   function applyEnv(env) {
     if (!env) return;
-    var avail = !!env.orderAvailable;
-    if (avail !== S.orderAvailable) {
-      S.orderAvailable = avail;
-      if (S.current) renderDetail();
-    }
     if (env.openNovelId && env.openSeq && env.openSeq !== S.handledSeq && env.openAt && Date.now() - env.openAt < 20000) {
       S.handledSeq = env.openSeq;
       openDetail(env.openNovelId);
@@ -1040,11 +1034,9 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
       }
     });
 
-    // ---------------------------------------------------------------- Chronological Order
-    // The "Read order" button only exists when the Chronological Order plugin is alive.
+    // ---------------------------------------------------------------- Chronological Order link
     // env: what the page needs to know. openNovelId: "open this novel" request.
     const env = ctx.state({
-      orderAvailable: false,
       openNovelId: null,
       openSeq: 0,
       openAt: 0,
@@ -1066,7 +1058,12 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
       }
       resume = null;
       patchEnv(patch);
-      tick();
+      // Re-read the current address, so a "?novel=" request is picked up even if we missed the event.
+      try {
+        ctx.screen.loadCurrent();
+      } catch (e) {
+        /* optional */
+      }
     });
 
     webview.channel.on("opened", () => {
@@ -1120,79 +1117,6 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
         );
       }
     });
-
-    // Presence: hidden element id "seanime-ext-<plugin id>" with a heartbeat timestamp,
-    // refreshed every few seconds so a disabled or removed plugin is noticed.
-    let creating = false;
-    async function ensureBeacon() {
-      const id = BEACON_PREFIX + SELF;
-      let node = await ctx.dom.queryOne("#" + id);
-      if (!node) {
-        if (creating) return;
-        creating = true;
-        try {
-          const body = await ctx.dom.queryOne("body");
-          node = await ctx.dom.createElement("div");
-          await node.setAttribute("id", id);
-          await node.setAttribute("hidden", "");
-          await node.setAttribute("style", "display:none");
-          body.append(node);
-        } finally {
-          creating = false;
-        }
-      }
-      await node.setAttribute("data-hb", String(Date.now()));
-    }
-
-    async function peerAlive() {
-      const node = await ctx.dom.queryOne("#" + BEACON_PREFIX + PEER);
-      if (!node) return false;
-      const hb = parseInt(await node.getAttribute("data-hb"), 10);
-      return !!hb && Date.now() - hb < BEACON_TTL;
-    }
-
-    let lastPeer = false;
-    let ticking = false;
-    async function tick() {
-      if (ticking) return;
-      ticking = true;
-      try {
-        try {
-          await ensureBeacon();
-        } catch (e) {
-          console.warn(TAG, "beacon:", e && e.message ? e.message : e);
-        }
-        let alive = false;
-        try {
-          alive = await peerAlive();
-        } catch (e) {
-          alive = false;
-        }
-        if (alive !== lastPeer) {
-          lastPeer = alive;
-          patchEnv({ orderAvailable: alive });
-          console.log(
-            TAG,
-            "Chronological Order",
-            alive ? "detected" : "not detected",
-          );
-        }
-      } finally {
-        ticking = false;
-      }
-    }
-
-    function loop() {
-      ctx.setTimeout(loop, BEACON_EVERY);
-      tick();
-    }
-    loop();
-    ctx.setTimeout(tick, 2500);
-    try {
-      ctx.dom.onReady(() => tick());
-    } catch (e) {
-      /* optional */
-    }
 
     let auth = readToken();
     if (!auth.token) console.warn(TAG, "no AniList token:", auth.reason);

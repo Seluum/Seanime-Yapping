@@ -10,12 +10,9 @@
  * adaptations...), light novels included. Earlier / source entries are on the left.
  *
  * Works alone, and works together with the "Novel Viewer" plugin:
- *   - alone:         novels appear in the map but cannot be opened
- *   - with Novel Viewer: novels open in Novel Viewer, and Novel Viewer gets a button here
- *
- * Both plugins announce themselves with a small hidden DOM element (id
- * "seanime-ext-<plugin id>") that is refreshed every few seconds, so they can see each
- * other without any permission, and notice when the other one is disabled or removed.
+ *   - novels always appear in the map; clicking one asks Novel Viewer to open it
+ *   - without Novel Viewer installed, clicking a novel simply does nothing useful
+ *   - Novel Viewer always shows a "Read order" button that opens this map
  *
  * Manifest "plugin" block:
  *   "permissions": {
@@ -32,9 +29,6 @@ function init() {
     const TAG = "[chronological-order]";
     const SELF = "chronological-order";
     const PEER = "novel-viewer";
-    const BEACON_PREFIX = "seanime-ext-";
-    const BEACON_TTL = 30000;
-    const BEACON_EVERY = 10000;
 
     const ICON_B64 =
       "PHN2ZyB3aWR0aD0iNDgiIGhlaWdodD0iNDgiIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNOCAxMmgxMk04IDI0aDMwTTggMzZoMjAiIHN0cm9rZT0iI2NhY2FjYSIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjEyIiByPSI0LjUiIGZpbGw9IiNjYWNhY2EiLz48Y2lyY2xlIGN4PSI0MiIgY3k9IjI0IiByPSIwLjEiIGZpbGw9IiNjYWNhY2EiLz48Y2lyY2xlIGN4PSI0MCIgY3k9IjM2IiByPSI0LjUiIGZpbGw9IiNjYWNhY2EiLz48L3N2Zz4=";
@@ -59,8 +53,6 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 .btn{padding:7px 13px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);cursor:pointer}
 .btn:hover{border-color:var(--accent)}
 .zl{min-width:48px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums}
-.pill{padding:4px 10px;border-radius:999px;border:1px solid var(--border);font-size:12px;color:var(--muted)}
-.pill.ok{color:#7fe0b0;border-color:#2c5a45}
 .notice{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--panel2);color:var(--muted)}
 .viewport{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:14px;background-color:#0d0d11;background-image:radial-gradient(#23232c 1px,transparent 1px);background-size:22px 22px;cursor:grab;touch-action:none;user-select:none}
 .viewport.dragging{cursor:grabbing}
@@ -72,7 +64,6 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 .gnode.current{box-shadow:0 0 0 3px var(--accent)}
 .gnode.done{opacity:.55}
 .gnode.dim{opacity:.22}
-.gnode.locked{cursor:not-allowed}
 .gnode img,.gph{width:50px;height:76px;object-fit:cover;border-radius:6px;flex-shrink:0;background:var(--bg);display:block}
 .gtxt{min-width:0;flex:1}
 .gtitle{font-weight:600;font-size:13.5px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
@@ -100,7 +91,6 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       <div id="subtitle" class="sub"></div>
     </div>
     <div class="tools">
-      <span id="nv" class="pill"></span>
       <button id="zout" class="btn" title="Zoom out">−</button>
       <span id="zlabel" class="zl">100%</span>
       <button id="zin" class="btn" title="Zoom in">+</button>
@@ -135,7 +125,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 
   var NODE_W = 230, NODE_H = 96, GAP_X = 150, GAP_Y = 24, PAD = 40;
 
-  var S = { rootId: null, nv: false, cache: {}, loadingFor: null, lay: null, graph: null, novelEls: [] };
+  var S = { rootId: null, cache: {}, loadingFor: null, lay: null, graph: null };
   var view = { k: 1, tx: 0, ty: 0 };
 
   function $(id) { return document.getElementById(id); }
@@ -577,7 +567,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     if (moved) return;
     var isNovel = md.type === "MANGA" && md.format === "NOVEL";
     if (isNovel) {
-      if (S.nv) send("open-novel", { id: md.id });
+      send("open-novel", { id: md.id });   // handled by the Novel Viewer extension
       return;
     }
     send("open-media", { type: md.type === "ANIME" ? "ANIME" : "MANGA", id: md.id });
@@ -608,7 +598,6 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     S.graph = g;
     var lay = layout(g, S.rootId);
     S.lay = lay;
-    S.novelEls = [];
     S.nodeEls = {};
 
     var stage = $("stage");
@@ -653,18 +642,16 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
         el("div", { class: "gmeta", text: (FORMAT_LABEL[md.format] || pretty(md.format) || "") + " • " + year })
       ];
       if (ls) kids.push(el("div", { class: "gmeta list", text: ls }));
-      var locked = isNovel && !S.nv;
       var node = el("div", {
-        class: "gnode" + (Number(id) === S.rootId ? " current" : "") + (done ? " done" : "") + (locked ? " locked" : ""),
+        class: "gnode" + (Number(id) === S.rootId ? " current" : "") + (done ? " done" : ""),
         style: "left:" + n.left + "px;top:" + r1(n.y - NODE_H / 2) + "px;border-color:" + (STATUS_COLOR[md.status] || "#4a89dc"),
-        title: titleOf(md) + (locked ? " (install the Novel Viewer extension to open novels)" : ""),
+        title: titleOf(md) + (isNovel ? " (opens in the Novel Viewer extension)" : ""),
         onclick: function () { nodeClick(md); }
       }, [img ? el("img", { src: img, alt: "", draggable: "false" }) : el("div", { class: "gph" }), el("div", { class: "gtxt" }, kids)]);
       node.addEventListener("mouseenter", function () { highlight(Number(id)); });
       node.addEventListener("mouseleave", unhighlight);
       stage.appendChild(node);
       S.nodeEls[id] = node;
-      if (isNovel) S.novelEls.push(node);
     });
 
     var root = g.nodes[S.rootId];
@@ -677,13 +664,6 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     if (fitK >= 0.55) fitAll(); else centerOnRoot(0.85);
   }
 
-  function refreshNovelState() {
-    var pill = $("nv");
-    pill.textContent = S.nv ? "Novel Viewer detected" : "Novel Viewer not detected";
-    pill.classList.toggle("ok", S.nv);
-    (S.novelEls || []).forEach(function (n) { n.classList.toggle("locked", !S.nv); });
-    if (S.nv) $("notice").classList.add("hidden");
-  }
 
   function buildLegend() {
     var lg = $("legend");
@@ -694,6 +674,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       lg.appendChild(el("span", {}, [i, l[0]]));
     });
     lg.appendChild(el("span", { text: TOKEN ? "Faded entries are completed in your list." : "Sign in to AniList in Seanime to see your list status here." }));
+    lg.appendChild(el("span", { text: "Novels open in the Novel Viewer extension." }));
   }
 
   // ------------------------------------------------------------------- loading
@@ -713,7 +694,6 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       }
       if (S.loadingFor !== id) return;
       render(g);
-      refreshNovelState();
     } catch (err) {
       setMsg("Could not load the relations: " + err.message);
     }
@@ -766,14 +746,11 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 
   // ----------------------------------------------------------------- Seanime link
   buildLegend();
-  refreshNovelState();
   if (!TOKEN && TOKEN_REASON) console.warn(TOKEN_REASON);
 
   if (window.webview && typeof window.webview.on === "function") {
     window.webview.on("view", function (v) {
       if (!v) return;
-      var nv = !!v.novelViewer;
-      if (nv !== S.nv) { S.nv = nv; refreshNovelState(); }
       if (v.mediaId && v.mediaId !== S.rootId) load(v.mediaId);
     });
     window.webview.send("ready");
@@ -825,13 +802,8 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     }
 
     // ---------------------------------------------------------------- state / page
-    // view: what the page shows. novelViewer: is the Novel Viewer plugin alive.
-    const view = ctx.state({
-      mediaId: null,
-      mediaType: null,
-      novelViewer: false,
-      nonce: 0,
-    });
+    // view: what the page shows.
+    const view = ctx.state({ mediaId: null, mediaType: null, nonce: 0 });
 
     function patchView(patch) {
       view.set(Object.assign({}, view.get(), patch));
@@ -848,6 +820,12 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     // The page announces itself when it loads: send it the current state again.
     webview.channel.on("ready", () => {
       patchView({ nonce: Date.now() });
+      // Re-read the current address, so the page opens the right series even if we missed the navigation event.
+      try {
+        ctx.screen.loadCurrent();
+      } catch (e) {
+        /* optional */
+      }
     });
 
     webview.channel.on("open-media", (msg) => {
@@ -908,7 +886,6 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
               mediaType: e.searchParams.mediaType || null,
               nonce: Date.now(),
             });
-            tick();
           }
         }
       } catch (err) {
@@ -965,75 +942,6 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     });
     mangaButton.mount();
     mangaButton.onClick((e) => openOrder(e.media, "MANGA"));
-
-    // ---------------------------------------------------------------- presence
-    // Hidden element id "seanime-ext-<plugin id>" with a heartbeat timestamp.
-    let creating = false;
-    async function ensureBeacon() {
-      const id = BEACON_PREFIX + SELF;
-      let node = await ctx.dom.queryOne("#" + id);
-      if (!node) {
-        if (creating) return;
-        creating = true;
-        try {
-          const body = await ctx.dom.queryOne("body");
-          node = await ctx.dom.createElement("div");
-          await node.setAttribute("id", id);
-          await node.setAttribute("hidden", "");
-          await node.setAttribute("style", "display:none");
-          body.append(node);
-        } finally {
-          creating = false;
-        }
-      }
-      await node.setAttribute("data-hb", String(Date.now()));
-    }
-
-    async function peerAlive() {
-      const node = await ctx.dom.queryOne("#" + BEACON_PREFIX + PEER);
-      if (!node) return false;
-      const hb = parseInt(await node.getAttribute("data-hb"), 10);
-      return !!hb && Date.now() - hb < BEACON_TTL;
-    }
-
-    let lastPeer = false;
-    let ticking = false;
-    async function tick() {
-      if (ticking) return;
-      ticking = true;
-      try {
-        try {
-          await ensureBeacon();
-        } catch (e) {
-          console.warn(TAG, "beacon:", e && e.message ? e.message : e);
-        }
-        let alive = false;
-        try {
-          alive = await peerAlive();
-        } catch (e) {
-          alive = false;
-        }
-        if (alive !== lastPeer) {
-          lastPeer = alive;
-          patchView({ novelViewer: alive });
-          console.log(TAG, "Novel Viewer", alive ? "detected" : "not detected");
-        }
-      } finally {
-        ticking = false;
-      }
-    }
-
-    function loop() {
-      ctx.setTimeout(loop, BEACON_EVERY);
-      tick();
-    }
-    loop();
-    ctx.setTimeout(tick, 2500);
-    try {
-      ctx.dom.onReady(() => tick());
-    } catch (e) {
-      /* optional */
-    }
 
     console.log(TAG, "ready");
   });
