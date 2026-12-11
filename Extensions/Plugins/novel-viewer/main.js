@@ -3,24 +3,25 @@
 /// <reference path="./core.d.ts" />
 
 /**
- * Novel Viewer v2 - full-page Seanime plugin
+ * Novel Viewer - full-page Seanime plugin (v3)
  *
- * Adds a "Novels" button to the Seanime sidebar. It opens a full-page screen
- * (a webview) with:
- *   - Search: title, sort, genres, tags, status, year range, score range, adult
- *   - My List: your AniList novels, filterable by status
- *   - Details: info, characters, staff, relations, recommendations
- *   - Status / chapter / volume editing (AniList only, no reading)
+ * Adds a "Novels" button to the Seanime sidebar. It opens a full-page screen (a webview) with:
+ *   - Search:   title, sort, status, origin, genres, tags, year, score, adult, hide-what-I-have
+ *   - My List:  your AniList novels, with status chips, search and sort
+ *   - Details:  info, tags, rankings, credits, characters, staff, relations, recommendations
+ *   - Editing:  status, chapters, volumes, score, dates, rereads, notes, favourite, custom store link
+ *   - Settings: title language, startup tab, card size, blur 18+, default sort/origin, ...
  *
- * The page talks to AniList directly with your AniList token.
+ * The page talks to AniList directly with your AniList token. Settings, custom links, the tag cache
+ * and the last session are saved by this plugin ($storage), because the page itself is sandboxed.
  *
- * Link with the "Chronological Order" plugin: the details page always has a "Read order" button.
- * It opens that plugin's map, so it only does something when the plugin is installed. Novels
- * clicked in the map open here.
+ * Link with the "Chronological Order" plugin: the details page always has a "Chronological Order"
+ * button (and "Next"). They open that plugin, so they only do something when it is installed.
+ * Novels clicked in its map open here.
  *
  * Manifest "plugin" block:
  *   "permissions": {
- *     "scopes": ["database", "anilist-token"],
+ *     "scopes": ["storage", "database", "anilist-token"],
  *     "allow": { "networkAccess": { "allowedDomains": ["graphql.anilist.co"], "reasoning": "..." } }
  *   }
  *
@@ -33,6 +34,7 @@ function init() {
     const TAG = "[novel-viewer]";
     const SELF = "novel-viewer";
     const PEER = "chronological-order";
+    const STORE_KEYS = ["settings", "links", "tags", "session"];
 
     const ICON =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" ' +
@@ -45,11 +47,11 @@ function init() {
 <head>
 <meta charset="utf-8">
 <style>
-:root{color-scheme:dark;--bg:#09090b;--panel:#111114;--panel2:#1a1a20;--text:#f2f2f5;--muted:#9a9aa8;--accent:#7c6cf2;--accent2:#6152df;--border:#26262e}
+:root{color-scheme:dark;--bg:#09090b;--panel:#111114;--panel2:#1a1a20;--text:#f2f2f5;--muted:#9a9aa8;--accent:#7c6cf2;--accent2:#6152df;--border:#26262e;--card-min:165px}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
 body{background:var(--bg);color:var(--text);font:14px/1.5 Inter,-apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 .hidden{display:none!important}
 .top{display:flex;align-items:center;gap:20px;padding:14px 32px;border-bottom:1px solid var(--border);background:rgba(17,17,20,.85)}
 .brand{font-weight:800;font-size:18px;letter-spacing:-.01em}
@@ -58,37 +60,64 @@ button,input,select{font:inherit;color:inherit}
 .tab.active{background:var(--panel2);color:var(--text)}
 .notice{margin:16px 32px 0;padding:10px 14px;border-radius:10px;background:var(--panel2);color:var(--muted)}
 .error{margin:16px 32px 0;padding:10px 14px;border-radius:10px;background:#3a1b1b;color:#ffb4ae}
-.layout{display:grid;grid-template-columns:290px 1fr;gap:28px;padding:24px 32px}
+.layout{display:grid;grid-template-columns:300px 1fr;gap:28px;padding:24px 32px}
+.layout.nofilters{grid-template-columns:1fr}
+.layout.nofilters .filters{display:none}
 @media(max-width:900px){.layout{grid-template-columns:1fr}}
-.filters{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px;align-self:start;display:flex;flex-direction:column;gap:14px}
+.filters{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px;align-self:start;display:flex;flex-direction:column;gap:12px;overflow-y:auto}
 .lbl{display:block;font-size:11px;color:var(--muted);margin-bottom:5px;text-transform:uppercase;letter-spacing:.05em}
-input[type=text],input[type=number],select{width:100%;padding:8px 10px;background:var(--panel2);border:1px solid var(--border);border-radius:8px;outline:none}
-input:focus,select:focus{border-color:var(--accent)}
+input[type=text],input[type=number],input[type=date],select,textarea{width:100%;padding:8px 10px;background:var(--panel2);border:1px solid var(--border);border-radius:8px;outline:none}
+textarea{resize:vertical}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 .row{display:flex;gap:8px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{padding:4px 10px;border-radius:999px;background:var(--panel2);border:1px solid var(--border);cursor:pointer;font-size:12px;user-select:none}
+.chip:hover{border-color:var(--accent)}
 .chip.on{background:var(--accent2);border-color:var(--accent);color:#fff}
 .btn{padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);cursor:pointer}
 .btn:hover{border-color:var(--accent)}
 .btn.primary{background:var(--accent2);border-color:var(--accent);color:#fff}
 .btn.danger{color:#ffb4ae}
+.btn.sm{padding:4px 10px;font-size:12px}
 .btn[disabled]{opacity:.4;cursor:default}
 a.btn{display:inline-block;text-decoration:none;color:var(--text)}
+.ico-btn{display:inline-flex;align-items:center;gap:8px}
+.ico-btn svg{display:block}
+.fold{border:1px solid var(--border);border-radius:10px;padding:0 10px;background:rgba(255,255,255,.02)}
+.fold summary{cursor:pointer;padding:8px 0;font-weight:600;font-size:13px}
+.fold[open] summary{margin-bottom:8px}
+.fold > div,.fold > input{margin-bottom:10px}
+.check{display:flex;gap:8px;align-items:center;cursor:pointer}
+.check input{width:auto}
+.rhead{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.rhead .grow{flex:1}
+.pager-inline{display:flex;gap:8px;align-items:center}
 .extlink{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:22px 18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr));gap:22px 18px}
 .card{cursor:pointer;transition:transform .15s}
 .card:hover{transform:translateY(-3px)}
 .card:hover .cover{border-color:var(--accent)}
+.card.done .cover,.card.done .info{opacity:.55}
 .cover{position:relative;aspect-ratio:2/3;background:var(--panel2);border-radius:10px;overflow:hidden;border:1px solid var(--border)}
-.cover img{width:100%;height:100%;object-fit:cover;display:block}
-.badge{position:absolute;left:8px;top:8px;padding:2px 8px;border-radius:6px;background:rgba(0,0,0,.78);font-size:11px;font-weight:600}
+.cover img{width:100%;height:100%;object-fit:cover;display:block;transition:filter .15s}
+.blur-adult .cover.adult img{filter:blur(16px)}
+.blur-adult .cover.adult:hover img{filter:none}
+.dot{position:absolute;left:8px;top:8px;width:11px;height:11px;border-radius:50%;border:2px solid rgba(0,0,0,.65)}
+.pbar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.55)}
+.pbar i{display:block;height:100%}
 .info{padding:10px 2px 0}
 .title{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.alt{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .meta{color:var(--muted);font-size:12px;margin-top:3px}
+.stat{font-size:12px;margin-top:2px;font-weight:600}
 .hint{color:var(--muted);padding:34px;text-align:center;grid-column:1/-1}
 .pager{display:flex;gap:14px;align-items:center;justify-content:center;margin-top:26px}
 .page{padding:24px 32px}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:20px}
+.bar .grow{flex:1}
+.bar input[type=text]{width:220px}
+.bar select{width:auto}
 .hero{position:relative;overflow:hidden}
 .hero-bg{position:absolute;inset:0;background-size:cover;background-position:center 25%;opacity:.45}
 .hero-bg.blur{filter:blur(28px);transform:scale(1.2);opacity:.35}
@@ -96,11 +125,18 @@ a.btn{display:inline-block;text-decoration:none;color:var(--text)}
 .hero-inner{position:relative;padding:20px 32px 32px}
 .d-head{display:flex;gap:32px;margin-top:24px;flex-wrap:wrap}
 .d-cover{width:250px;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.6);background:var(--panel2);align-self:flex-start}
-.d-main{flex:1;min-width:300px}
+.d-cover.adult{transition:filter .15s}
+.blur-adult .d-cover.adult{filter:blur(18px)}
+.blur-adult .d-cover.adult:hover{filter:none}
+.d-main{flex:1;min-width:320px}
+.d-side{width:340px;flex-shrink:0;display:flex;flex-direction:column;gap:14px}
+@media(max-width:1250px){.d-side{width:100%}}
 h1{margin:0 0 6px;font-size:40px;line-height:1.1;letter-spacing:-.02em;font-weight:800}
 h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
+h3{font-size:13px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .sub{color:var(--muted)}
 .subtitle{font-size:20px;font-weight:700;color:var(--muted)}
+.credits{margin-top:8px;color:#c9c9d3}
 .metarow{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:16px;font-size:16px}
 .metarow strong{font-size:20px}
 .metarow .sep{width:1px;height:18px;background:var(--border)}
@@ -112,16 +148,38 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
 .desc.clamp{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .linklike{background:none;border:0;color:var(--accent);cursor:pointer;padding:0;margin-top:6px}
 .panel{background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:14px;padding:16px;margin-top:20px;display:flex;flex-direction:column;gap:12px}
-.stepper{display:flex;align-items:center;gap:10px}
+.side-card{background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:14px;padding:14px}
+.rank{margin-bottom:4px}
+.rank b{color:#ffd166}
+.tagrow{display:flex;flex-wrap:wrap;gap:6px}
+.tag{padding:3px 9px;border-radius:999px;background:var(--panel2);border:1px solid var(--border);font-size:12px}
+.tag.spoiler{border-style:dashed;color:#e6b3ff}
+.tag em{font-style:normal;color:var(--muted);margin-left:4px}
+.stepper{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stepper .lab{min-width:76px;color:var(--muted)}
+.stepper input{width:74px;text-align:center}
+.pills{display:flex;flex-wrap:wrap;gap:5px}
+.pill{min-width:32px;text-align:center;padding:4px 8px;border-radius:8px;background:var(--panel2);border:1px solid var(--border);cursor:pointer;font-size:12px;user-select:none}
+.pill:hover{border-color:var(--accent)}
+.pill.on{background:var(--accent2);border-color:var(--accent);color:#fff}
+.pill.upto{border-color:#3d3a73}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .section{padding:0 32px 56px}
 .chars{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px 28px}
 .prow{display:flex;gap:14px;align-items:center}
 .prow img,.pph{width:76px;height:76px;border-radius:8px;object-fit:cover;background:var(--panel2);flex-shrink:0;display:block}
+.pph{display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:700;color:#fff}
 .pname{font-weight:600;font-size:16px}
 .psub{color:var(--muted);font-size:13px}
 .prole{color:var(--muted);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;margin-top:2px}
 .relgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:22px 18px}
 .reltag{position:absolute;right:0;top:0;padding:6px 12px;border-bottom-left-radius:10px;background:rgba(0,0,0,.82);font-weight:700;font-size:13px}
+.setgroup{max-width:900px;display:flex;flex-direction:column;gap:2px;margin-bottom:26px}
+.setrow{display:flex;gap:20px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--border);border-radius:12px;background:rgba(255,255,255,.02);margin-bottom:8px}
+.setrow .t{font-weight:600}
+.setrow .d{color:var(--muted);font-size:12px;max-width:520px}
+.setrow.col{flex-direction:column;align-items:stretch}
+.ta{min-height:90px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
 </style>
 </head>
 <body>
@@ -130,13 +188,14 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
   <nav>
     <button id="tab-search" class="tab active">Search</button>
     <button id="tab-list" class="tab">My List</button>
+    <button id="tab-settings" class="tab">⚙ Settings</button>
   </nav>
 </header>
 <div id="notice" class="notice hidden"></div>
 <div id="error" class="error hidden"></div>
 
 <main id="view-search" class="layout">
-  <aside class="filters">
+  <aside id="filters" class="filters">
     <div>
       <span class="lbl">Title</span>
       <input id="q" type="text" placeholder="Search novels..." autocomplete="off">
@@ -145,52 +204,66 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
       <button id="btn-search" class="btn primary" style="flex:1">Search</button>
       <button id="btn-reset" class="btn">Reset</button>
     </div>
-    <div>
-      <span class="lbl">Sort by</span>
-      <select id="sort"></select>
+    <div class="row2">
+      <div>
+        <span class="lbl">Sort by</span>
+        <select id="sort"></select>
+      </div>
+      <div>
+        <span class="lbl">Status</span>
+        <select id="status"></select>
+      </div>
     </div>
     <div>
-      <span class="lbl">Status</span>
-      <select id="status"></select>
+      <span class="lbl">Origin</span>
+      <div id="origin-pills" class="chips"></div>
     </div>
-    <div>
-      <span class="lbl">Genres</span>
+    <details class="fold">
+      <summary>Genres</summary>
       <div id="genre-chips" class="chips"></div>
-    </div>
-    <div>
-      <span class="lbl">Tags</span>
+    </details>
+    <details class="fold">
+      <summary>Tags</summary>
       <input id="tag-input" type="text" list="tag-list" placeholder="Type to add a tag..." autocomplete="off">
       <datalist id="tag-list"></datalist>
-      <div id="tag-chips" class="chips" style="margin-top:8px"></div>
-    </div>
-    <div>
-      <span class="lbl">Year</span>
-      <div class="row">
-        <input id="year-from" type="number" placeholder="From" min="1900" max="2100">
-        <input id="year-to" type="number" placeholder="To" min="1900" max="2100">
+      <div id="tag-chips" class="chips"></div>
+    </details>
+    <details class="fold">
+      <summary>Year and score</summary>
+      <div class="row2" style="margin-bottom:8px">
+        <input id="year-from" type="number" placeholder="Year from" min="1900" max="2100">
+        <input id="year-to" type="number" placeholder="Year to" min="1900" max="2100">
       </div>
-    </div>
-    <div>
-      <span class="lbl">Average score</span>
-      <div class="row">
-        <input id="score-min" type="number" placeholder="Min" min="0" max="100">
-        <input id="score-max" type="number" placeholder="Max" min="0" max="100">
+      <div class="row2">
+        <input id="score-min" type="number" placeholder="Min score" min="0" max="100">
+        <input id="score-max" type="number" placeholder="Max score" min="0" max="100">
       </div>
-    </div>
-    <label style="display:flex;gap:8px;align-items:center;cursor:pointer">
-      <input id="adult" type="checkbox"> Include adult content
-    </label>
+    </details>
+    <label class="check"><input id="adult" type="checkbox"> Include adult content</label>
+    <label class="check"><input id="hide-mine" type="checkbox"> Hide novels already in My List</label>
   </aside>
   <section>
-    <div id="grid" class="grid"></div>
+    <div class="rhead">
+      <button id="filters-toggle" class="btn sm">Hide filters</button>
+      <span id="results-count" class="sub grow"></span>
+      <div id="pager-top" class="pager-inline"></div>
+    </div>
+    <div id="grid" class="grid"><div class="hint">Loading...</div></div>
     <div id="pager" class="pager"></div>
   </section>
 </main>
 
 <main id="view-list" class="page hidden">
-  <div id="list-bar" class="bar"></div>
+  <div id="list-bar" class="bar">
+    <div id="list-chips" class="chips"></div>
+    <span class="grow"></span>
+    <input id="list-q" type="text" placeholder="Search my list..." autocomplete="off">
+    <select id="list-sort"></select>
+  </div>
   <div id="list-grid" class="grid"></div>
 </main>
+
+<main id="view-settings" class="page hidden"></main>
 
 <div id="view-detail" class="hidden"></div>
 
@@ -201,6 +274,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
   var ANILIST = "https://graphql.anilist.co";
   var TOKEN = __ANILIST_TOKEN__;
   var TOKEN_REASON = __TOKEN_REASON__;
+  var BOOT_RAW = __BOOT__;
   var PER_PAGE = 30;
   var NL = String.fromCharCode(10);
   var NO_TOKEN = "No AniList token is available. Search still works, but My List and editing need an AniList login in Seanime and the 'database' + 'anilist-token' permissions granted to this extension (Extensions page)." + (TOKEN_REASON ? " Details: " + TOKEN_REASON : "");
@@ -208,22 +282,35 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
   var GENRES = ["Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Horror", "Mahou Shoujo", "Mecha", "Music", "Mystery", "Psychological", "Romance", "Sci-Fi", "Slice of Life", "Sports", "Supernatural", "Thriller"];
   var SORTS = [["POPULARITY_DESC", "Popularity"], ["SCORE_DESC", "Average score"], ["TRENDING_DESC", "Trending"], ["START_DATE_DESC", "Newest"], ["START_DATE", "Oldest"], ["TITLE_ROMAJI", "Title (A-Z)"], ["SEARCH_MATCH", "Best match (needs a title)"]];
   var MEDIA_STATUS = [["", "Any status"], ["FINISHED", "Finished"], ["RELEASING", "Releasing"], ["NOT_YET_RELEASED", "Not yet released"], ["CANCELLED", "Cancelled"], ["HIATUS", "Hiatus"]];
+  var ORIGINS = [["", "All"], ["JP", "JP"], ["KR", "KR"], ["CN", "CN"], ["TW", "TW"]];
   var LIST_STATUS = [["CURRENT", "Reading"], ["PLANNING", "Plan to read"], ["COMPLETED", "Completed"], ["PAUSED", "Paused"], ["DROPPED", "Dropped"]];
   var LIST_LABEL = { CURRENT: "Reading", PLANNING: "Plan to read", COMPLETED: "Completed", PAUSED: "Paused", DROPPED: "Dropped", REPEATING: "Rereading" };
+  var ANIME_LABEL = { CURRENT: "Watching", PLANNING: "Planning", COMPLETED: "Completed", PAUSED: "Paused", DROPPED: "Dropped", REPEATING: "Rewatching" };
+  var STATUS_COLOR = { CURRENT: "#4ade80", PLANNING: "#60a5fa", COMPLETED: "#a78bfa", PAUSED: "#fbbf24", DROPPED: "#f87171", REPEATING: "#22d3ee" };
+  var STATUS_ORDER = { CURRENT: 0, REPEATING: 1, PAUSED: 2, PLANNING: 3, COMPLETED: 4, DROPPED: 5 };
+  var LIST_SORTS = [["title", "Title A-Z"], ["avg", "Average score"], ["myscore", "My score"], ["progress", "Progress"], ["status", "Status"], ["updated", "Recently updated"]];
+  var CARD_MIN = { compact: 130, normal: 165, large: 210 };
+  var DEFAULT_SETTINGS = { titleLang: "romaji", startTab: "list", cardSize: "normal", blurAdult: false, listSort: "title", origin: "", autoComplete: false, quickStep: 5, spoilerTags: "hidden" };
+  var ICON_ORDER = '<svg viewBox="0 0 48 48" width="18" height="18" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"><path d="M8 12h12M8 24h30M8 36h20"/><circle cx="32" cy="12" r="4.5" fill="currentColor" stroke="none"/><circle cx="40" cy="36" r="4.5" fill="currentColor" stroke="none"/></svg>';
+  var ICON_NEXT = '<svg viewBox="0 0 48 48" width="18" height="18" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 24h28M26 12l12 12-12 12"/></svg>';
 
   // ---------------------------------------------------------------- GraphQL
   // IMPORTANT: optional filters are only sent when they have a value.
   // AniList treats an explicit null as a real filter ("= null") and answers
   // "Illegal operator and value combination".
-  var SEARCH_QUERY = "query ($page: Int, $perPage: Int, $search: String, $sort: [MediaSort], $genreIn: [String], $tagIn: [String], $status: MediaStatus, $minScore: Int, $maxScore: Int, $startGreater: FuzzyDateInt, $startLesser: FuzzyDateInt, $adult: Boolean) { Page(page: $page, perPage: $perPage) { pageInfo { total currentPage lastPage hasNextPage } media(type: MANGA, format: NOVEL, search: $search, sort: $sort, genre_in: $genreIn, tag_in: $tagIn, status: $status, averageScore_greater: $minScore, averageScore_lesser: $maxScore, startDate_greater: $startGreater, startDate_lesser: $startLesser, isAdult: $adult) { id format status averageScore chapters volumes title { romaji english } coverImage { large medium } startDate { year } } } }";
+  var SEARCH_QUERY = "query ($page: Int, $perPage: Int, $search: String, $sort: [MediaSort], $genreIn: [String], $tagIn: [String], $status: MediaStatus, $country: CountryCode, $minScore: Int, $maxScore: Int, $startGreater: FuzzyDateInt, $startLesser: FuzzyDateInt, $adult: Boolean) { Page(page: $page, perPage: $perPage) { pageInfo { total currentPage lastPage hasNextPage } media(type: MANGA, format: NOVEL, search: $search, sort: $sort, genre_in: $genreIn, tag_in: $tagIn, status: $status, countryOfOrigin: $country, averageScore_greater: $minScore, averageScore_lesser: $maxScore, startDate_greater: $startGreater, startDate_lesser: $startLesser, isAdult: $adult) { id format status isAdult averageScore chapters volumes title { romaji english native } coverImage { large medium } startDate { year } } } }";
 
-  var DETAIL_QUERY = "query ($id: Int) { Media(id: $id, type: MANGA) { id siteUrl format status isAdult genres averageScore popularity chapters volumes source description(asHtml: false) bannerImage title { romaji english native } coverImage { extraLarge large medium } startDate { year month day } endDate { year month day } mediaListEntry { id status progress progressVolumes } characters(perPage: 12, sort: [ROLE, RELEVANCE]) { edges { role node { id name { full } age image { medium } } } } staff(perPage: 8) { edges { role node { id name { full } image { medium } } } } relations { edges { relationType(version: 2) node { id type format status averageScore title { romaji english } coverImage { large medium } startDate { year } } } } recommendations(perPage: 12, sort: [RATING_DESC]) { nodes { rating mediaRecommendation { id type format status averageScore title { romaji english } coverImage { large medium } startDate { year } } } } } }";
+  var DETAIL_QUERY = "query ($id: Int) { Media(id: $id, type: MANGA) { id siteUrl format status isAdult isFavourite countryOfOrigin genres averageScore popularity chapters volumes source description(asHtml: false) bannerImage title { romaji english native } coverImage { extraLarge large medium } startDate { year month day } endDate { year month day } tags { name rank isMediaSpoiler isGeneralSpoiler } rankings { rank type allTime year season context } mediaListEntry { id status progress progressVolumes score startedAt { year month day } completedAt { year month day } repeat notes } characters(perPage: 12, sort: [ROLE, RELEVANCE]) { edges { role node { id name { full } age image { medium } } } } staff(perPage: 14) { edges { role node { id name { full } image { medium } } } } relations { edges { relationType(version: 2) node { id type format status isAdult averageScore title { romaji english native } coverImage { large medium } startDate { year } mediaListEntry { status } } } } recommendations(perPage: 12, sort: [RATING_DESC]) { nodes { rating mediaRecommendation { id type format status isAdult averageScore title { romaji english native } coverImage { large medium } startDate { year } mediaListEntry { status } } } } } }";
 
-  var LIST_QUERY = "query ($userId: Int, $chunk: Int) { MediaListCollection(userId: $userId, type: MANGA, chunk: $chunk, perChunk: 500) { hasNextChunk lists { entries { id status progress progressVolumes media { id format status averageScore chapters volumes title { romaji english } coverImage { large medium } startDate { year } } } } } }";
+  var LIST_QUERY = "query ($userId: Int, $chunk: Int) { MediaListCollection(userId: $userId, type: MANGA, chunk: $chunk, perChunk: 500) { hasNextChunk lists { entries { id status progress progressVolumes score updatedAt media { id format status isAdult averageScore chapters volumes title { romaji english native } coverImage { large medium } startDate { year } } } } } }";
 
-  var SAVE_MUTATION = "mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int, $progressVolumes: Int) { SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress, progressVolumes: $progressVolumes) { id status progress progressVolumes } }";
+  var VIEWER_QUERY = "query { Viewer { id name mediaListOptions { scoreFormat } } }";
+
+  var SAVE_MUTATION = "mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int, $progressVolumes: Int, $score: Float, $startedAt: FuzzyDateInput, $completedAt: FuzzyDateInput, $repeat: Int, $notes: String) { SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress, progressVolumes: $progressVolumes, score: $score, startedAt: $startedAt, completedAt: $completedAt, repeat: $repeat, notes: $notes) { id status progress progressVolumes score startedAt { year month day } completedAt { year month day } repeat notes } }";
 
   var DELETE_MUTATION = "mutation ($id: Int) { DeleteMediaListEntry(id: $id) { deleted } }";
+
+  var FAVOURITE_MUTATION = "mutation ($id: Int) { ToggleFavourite(mangaId: $id) { manga { pageInfo { total } } } }";
 
   async function gql(query, variables) {
     var headers = { "Content-Type": "application/json", "Accept": "application/json" };
@@ -246,8 +333,32 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     return json.data;
   }
 
+  // ------------------------------------------------- saved data (via the plugin)
+  var BOOT = {};
+  try { BOOT = JSON.parse(BOOT_RAW) || {}; } catch (err) { BOOT = {}; }
+
+  function send(name, payload) {
+    if (window.webview && typeof window.webview.send === "function") window.webview.send(name, payload);
+  }
+  function loadStore(key, fallback) {
+    try { return BOOT[key] ? JSON.parse(BOOT[key]) : fallback; } catch (err) { return fallback; }
+  }
+  function persist(key, value) {
+    BOOT[key] = JSON.stringify(value);
+    send("persist", { key: key, value: BOOT[key] });
+  }
+  function merge(base, extra) {
+    var out = {};
+    Object.keys(base).forEach(function (k) { out[k] = base[k]; });
+    Object.keys(extra || {}).forEach(function (k) { if (k in base) out[k] = extra[k]; });
+    return out;
+  }
+
   // ------------------------------------------------------------------ state
+  var settings = merge(DEFAULT_SETTINGS, {});
   var S = {
+    started: false,
+    pendingEnv: null,
     tab: "search",
     results: [],
     page: 1,
@@ -257,12 +368,22 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     genres: [],
     tags: [],
     allTags: [],
+    origin: "",
+    filtersOpen: true,
     myList: null,
     listFilter: "ALL",
+    listSort: "title",
+    listQuery: "",
     viewerId: null,
+    scoreFormat: "POINT_10",
     listFailed: false,
     handledSeq: 0,
-    current: null
+    links: {},
+    current: null,
+    history: [],
+    detailCache: {},
+    spoilers: false,
+    lastCard: null
   };
 
   // ---------------------------------------------------------------- helpers
@@ -296,11 +417,6 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     box.classList.remove("hidden");
   }
 
-  function titleOf(m) {
-    var t = (m && m.title) || {};
-    return t.romaji || t.english || "Untitled";
-  }
-
   function pretty(s) {
     if (!s) return "";
     var t = String(s).split("_").join(" ").toLowerCase();
@@ -330,15 +446,272 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     return (d.month ? MONTHS[d.month - 1] + " " : "") + d.year;
   }
 
+  function isNovel(n) { return n.type === "MANGA" && n.format === "NOVEL"; }
+
+  // titles follow the "Title language" setting
+  function titleOf(m) {
+    var t = (m && m.title) || {};
+    var order = settings.titleLang === "english" ? [t.english, t.romaji, t.native]
+      : settings.titleLang === "native" ? [t.native, t.romaji, t.english]
+      : [t.romaji, t.english, t.native];
+    return order.filter(Boolean)[0] || "Untitled";
+  }
+  function subtitleOf(m) {
+    var t = (m && m.title) || {};
+    var main = titleOf(m);
+    var cand = settings.titleLang === "romaji" ? [t.english, t.native]
+      : settings.titleLang === "english" ? [t.romaji, t.native]
+      : [t.romaji, t.english];
+    return cand.filter(function (x) { return x && x !== main; })[0] || "";
+  }
+  function allTitles(m) {
+    var t = (m && m.title) || {};
+    var seen = {}, out = [];
+    [t.romaji, t.english, t.native].forEach(function (x) { if (x && !seen[x]) { seen[x] = true; out.push(x); } });
+    return out.join(" / ");
+  }
+
+  function listLabel(type, status) {
+    var map = type === "ANIME" ? ANIME_LABEL : LIST_LABEL;
+    return map[status] || pretty(status);
+  }
+
+  function hueOf(name) {
+    var h = 0, s = String(name || "?");
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+    return h;
+  }
+
+  // picture, or a letter avatar when AniList only has its grey placeholder
+  function avatar(name, url) {
+    if (url && url.indexOf("/default.") === -1) return el("img", { src: url, alt: name, loading: "lazy" });
+    var a = el("div", { class: "pph", text: String(name || "?").charAt(0).toUpperCase() });
+    a.style.background = "hsl(" + hueOf(name) + ",45%,32%)";
+    return a;
+  }
+
+  function copyText(text, btn) {
+    var old = btn.textContent;
+    function done(ok) {
+      btn.textContent = ok ? "Copied ✓" : "Press Ctrl+C: " + text;
+      setTimeout(function () { btn.textContent = old; }, ok ? 1600 : 6000);
+    }
+    function fallback() {
+      var ta = el("textarea", { style: "position:fixed;left:-999px;top:0;opacity:0" });
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+      document.body.removeChild(ta);
+      done(ok);
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+        return;
+      }
+    } catch (err) { /* fall through */ }
+    fallback();
+  }
+
   function showView(name) {
     $("view-search").classList.toggle("hidden", name !== "search");
     $("view-list").classList.toggle("hidden", name !== "list");
+    $("view-settings").classList.toggle("hidden", name !== "settings");
     $("view-detail").classList.toggle("hidden", name !== "detail");
     $("tab-search").classList.toggle("active", S.tab === "search");
     $("tab-list").classList.toggle("active", S.tab === "list");
+    $("tab-settings").classList.toggle("active", S.tab === "settings");
+  }
+
+  function setTab(name) {
+    S.tab = name;
+    S.current = null;
+    S.history = [];
+    showView(name);
+    if (name === "list") { renderList(); if (TOKEN && !S.myList && !S.listFailed) refreshList(); }
+    if (name === "settings") renderSettings();
+    saveSession();
+  }
+
+  // ------------------------------------------------------ session (tab, filters)
+  var sessionTimer = null;
+  function currentSession() {
+    return {
+      at: Date.now(), tab: S.tab, page: S.page,
+      q: $("q").value, sort: $("sort").value, status: $("status").value,
+      genres: S.genres, tags: S.tags, origin: S.origin,
+      yf: $("year-from").value, yt: $("year-to").value, smin: $("score-min").value, smax: $("score-max").value,
+      adult: $("adult").checked, hideMine: $("hide-mine").checked, filtersOpen: S.filtersOpen,
+      listFilter: S.listFilter, listSort: S.listSort, listQuery: S.listQuery
+    };
+  }
+  function saveSession() {
+    if (!S.started) return;
+    clearTimeout(sessionTimer);
+    sessionTimer = setTimeout(function () { persist("session", currentSession()); }, 500);
+  }
+  function restoreSession(ss) {
+    $("q").value = ss.q || "";
+    if (ss.sort) $("sort").value = ss.sort;
+    if (ss.status !== undefined) $("status").value = ss.status;
+    S.genres = ss.genres || [];
+    S.tags = ss.tags || [];
+    S.origin = ss.origin || "";
+    $("year-from").value = ss.yf || "";
+    $("year-to").value = ss.yt || "";
+    $("score-min").value = ss.smin || "";
+    $("score-max").value = ss.smax || "";
+    $("adult").checked = !!ss.adult;
+    $("hide-mine").checked = !!ss.hideMine;
+    S.filtersOpen = ss.filtersOpen !== false;
+    S.listFilter = ss.listFilter || "ALL";
+    S.listSort = ss.listSort || settings.listSort;
+    S.listQuery = ss.listQuery || "";
+  }
+
+  // --------------------------------------------------------------- settings
+  function applySettings() {
+    document.documentElement.style.setProperty("--card-min", (CARD_MIN[settings.cardSize] || 165) + "px");
+    document.body.classList.toggle("blur-adult", !!settings.blurAdult);
+  }
+  function saveSettings() {
+    persist("settings", settings);
+    applySettings();
+  }
+
+  function seg(key, options) {
+    var box = el("div", { class: "chips" });
+    options.forEach(function (o) {
+      box.appendChild(el("span", {
+        class: "chip" + (settings[key] === o[0] ? " on" : ""),
+        text: o[1],
+        onclick: function () {
+          settings[key] = o[0];
+          saveSettings();
+          if (key === "origin") { S.origin = o[0]; renderOriginPills(); }
+          if (key === "listSort") { S.listSort = o[0]; $("list-sort").value = o[0]; }
+          renderSettings();
+          renderGrid();
+          renderList();
+          if (S.current) renderDetail();
+        }
+      }));
+    });
+    return box;
+  }
+
+  function setRow(title, desc, control) {
+    return el("div", { class: "setrow" }, [
+      el("div", {}, [el("div", { class: "t", text: title }), el("div", { class: "d", text: desc })]),
+      control
+    ]);
+  }
+
+  function renderSettings() {
+    var box = $("view-settings");
+    clear(box);
+    var g = el("div", { class: "setgroup" });
+    g.appendChild(el("h2", { text: "Settings", style: "margin-top:0" }));
+
+    g.appendChild(setRow("Title language", "Main title on cards and pages. The other titles show underneath.",
+      seg("titleLang", [["romaji", "Romaji"], ["english", "English"], ["native", "Native"]])));
+    g.appendChild(setRow("Default startup tab", "Tab that opens first (Search when you have no AniList token).",
+      seg("startTab", [["list", "My List"], ["search", "Search"]])));
+    g.appendChild(setRow("Card size", "Size of the posters in Search and My List.",
+      seg("cardSize", [["compact", "Compact"], ["normal", "Normal"], ["large", "Large"]])));
+    g.appendChild(setRow("Blur 18+ covers", "Blurs the cover of adult entries until you hover it.",
+      seg("blurAdult", [[true, "On"], [false, "Off"]])));
+    g.appendChild(setRow("Default My List sort", "Order used when My List opens.",
+      seg("listSort", LIST_SORTS.slice(0, 5))));
+    g.appendChild(setRow("Default search origin", "Country of origin selected when Search opens.",
+      seg("origin", ORIGINS)));
+    g.appendChild(setRow("Auto-complete at the last volume / chapter", "Sets the status to Completed when progress reaches a known total.",
+      seg("autoComplete", [[true, "On"], [false, "Off"]])));
+    g.appendChild(setRow("Quick-step amount", "Size of the extra step button next to the chapter counter.",
+      seg("quickStep", [[5, "+5"], [10, "+10"], [25, "+25"]])));
+    g.appendChild(setRow("Spoiler tags", "Whether spoiler tags start hidden or visible on a novel page.",
+      seg("spoilerTags", [["hidden", "Hidden"], ["visible", "Visible"]])));
+
+    g.appendChild(el("h2", { text: "Data", style: "font-size:20px" }));
+
+    var tagMsg = el("span", { class: "sub" });
+    var refreshTags = el("button", { class: "btn", text: "Refresh tag cache" });
+    refreshTags.addEventListener("click", function () {
+      persist("tags", { ts: 0, list: [] });
+      tagMsg.textContent = "Loading...";
+      loadTags(true).then(function () { tagMsg.textContent = S.allTags.length + " tags loaded."; });
+    });
+    g.appendChild(setRow("Tag cache", "Tag names for the Search autocomplete are kept for 7 days.", el("div", { class: "row" }, [refreshTags, tagMsg])));
+
+    var exportBox = el("textarea", { class: "ta", readonly: "readonly" });
+    exportBox.value = JSON.stringify(S.links, null, 2);
+    var copyBtn = el("button", { class: "btn sm", text: "Copy" });
+    copyBtn.addEventListener("click", function () { exportBox.select(); copyText(exportBox.value, copyBtn); });
+    var importBox = el("textarea", { class: "ta", placeholder: "Paste exported JSON here" });
+    var importMsg = el("span", { class: "sub" });
+    var importBtn = el("button", { class: "btn sm", text: "Import (merge)" });
+    importBtn.addEventListener("click", function () {
+      try {
+        var data = JSON.parse(importBox.value);
+        var n = 0;
+        Object.keys(data).forEach(function (k) {
+          var u = String(data[k] || "");
+          if (/^[0-9]+$/.test(k) && (u.indexOf("http://") === 0 || u.indexOf("https://") === 0)) { S.links[k] = u; n++; }
+        });
+        persist("links", S.links);
+        importMsg.textContent = n + " link(s) imported.";
+        exportBox.value = JSON.stringify(S.links, null, 2);
+      } catch (err) {
+        importMsg.textContent = "That is not valid JSON.";
+      }
+    });
+    g.appendChild(el("div", { class: "setrow col" }, [
+      el("div", {}, [el("div", { class: "t", text: "Custom read / store links" }), el("div", { class: "d", text: "The per-novel links you saved on novel pages. Copy them out, or paste and merge a backup." })]),
+      exportBox, el("div", { class: "row" }, [copyBtn]), importBox, el("div", { class: "row" }, [importBtn, importMsg])
+    ]));
+
+    var resetBtn = el("button", { class: "btn danger", text: "Reset settings" });
+    resetBtn.addEventListener("click", function () {
+      settings = merge(DEFAULT_SETTINGS, {});
+      saveSettings();
+      S.origin = settings.origin;
+      S.listSort = settings.listSort;
+      $("list-sort").value = S.listSort;
+      renderOriginPills();
+      renderSettings();
+      renderGrid();
+      renderList();
+    });
+    g.appendChild(setRow("Reset settings", "Restores every option above to its default. Saved links are kept.", resetBtn));
+    box.appendChild(g);
   }
 
   // ---------------------------------------------------------------- filters
+  function renderOriginPills() {
+    var box = $("origin-pills");
+    clear(box);
+    ORIGINS.forEach(function (o) {
+      box.appendChild(el("span", {
+        class: "chip" + (S.origin === o[0] ? " on" : ""),
+        text: o[1],
+        onclick: function () { S.origin = o[0]; renderOriginPills(); saveSession(); }
+      }));
+    });
+  }
+
+  function renderGenreChips() {
+    Array.prototype.forEach.call($("genre-chips").children, function (c) {
+      c.classList.toggle("on", S.genres.indexOf(c.textContent) !== -1);
+    });
+  }
+
+  function applyFiltersOpen() {
+    $("view-search").classList.toggle("nofilters", !S.filtersOpen);
+    $("filters-toggle").textContent = S.filtersOpen ? "Hide filters" : "Show filters";
+  }
+
   function buildFilters() {
     SORTS.forEach(function (s) { $("sort").appendChild(el("option", { value: s[0], text: s[1] })); });
     MEDIA_STATUS.forEach(function (s) { $("status").appendChild(el("option", { value: s[0], text: s[1] })); });
@@ -347,19 +720,33 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
       var chip = el("span", { class: "chip", text: g });
       chip.addEventListener("click", function () {
         var i = S.genres.indexOf(g);
-        if (i === -1) { S.genres.push(g); chip.classList.add("on"); }
-        else { S.genres.splice(i, 1); chip.classList.remove("on"); }
+        if (i === -1) S.genres.push(g); else S.genres.splice(i, 1);
+        chip.classList.toggle("on", i === -1);
+        saveSession();
       });
       $("genre-chips").appendChild(chip);
     });
 
     $("tag-input").addEventListener("change", addTagFromInput);
-    $("adult").addEventListener("change", fillTagList);
+    $("adult").addEventListener("change", function () { fillTagList(); saveSession(); });
+    $("hide-mine").addEventListener("change", function () { renderGrid(); saveSession(); });
+    ["sort", "status", "year-from", "year-to", "score-min", "score-max"].forEach(function (id) {
+      $(id).addEventListener("change", saveSession);
+    });
     $("btn-search").addEventListener("click", function () { doSearch(1); });
     $("btn-reset").addEventListener("click", resetFilters);
     $("q").addEventListener("keydown", function (ev) {
       if (ev.key === "Enter") doSearch(1);
     });
+    $("filters-toggle").addEventListener("click", function () {
+      S.filtersOpen = !S.filtersOpen;
+      applyFiltersOpen();
+      saveSession();
+    });
+
+    // the filter panel scrolls on its own so it never gets taller than the screen
+    var screenH = (window.screen && (window.screen.availHeight || window.screen.height)) || 900;
+    $("filters").style.maxHeight = Math.max(380, Math.min(screenH - 220, 900)) + "px";
   }
 
   function renderTagChips() {
@@ -372,6 +759,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
         onclick: function () {
           S.tags.splice(S.tags.indexOf(t), 1);
           renderTagChips();
+          saveSession();
         }
       }));
     });
@@ -385,6 +773,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     if (hit && S.tags.indexOf(hit.name) === -1) {
       S.tags.push(hit.name);
       renderTagChips();
+      saveSession();
     }
     inp.value = "";
   }
@@ -398,10 +787,18 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     });
   }
 
-  async function loadTags() {
+  // tag names are cached for 7 days (saved by the plugin)
+  async function loadTags(force) {
+    var cached = loadStore("tags", null);
+    if (!force && cached && cached.list && cached.list.length && Date.now() - cached.ts < 7 * 86400000) {
+      S.allTags = cached.list;
+      fillTagList();
+      return;
+    }
     try {
       var d = await gql("query { MediaTagCollection { name isAdult } }");
       S.allTags = d.MediaTagCollection || [];
+      persist("tags", { ts: Date.now(), list: S.allTags });
       fillTagList();
     } catch (err) {
       console.error("tags", err);
@@ -417,11 +814,14 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     $("score-min").value = "";
     $("score-max").value = "";
     $("adult").checked = false;
+    $("hide-mine").checked = false;
     $("tag-input").value = "";
     S.genres = [];
     S.tags = [];
-    Array.prototype.forEach.call($("genre-chips").children, function (c) { c.classList.remove("on"); });
+    S.origin = settings.origin || "";
+    renderGenreChips();
     renderTagChips();
+    renderOriginPills();
     fillTagList();
     doSearch(1);
   }
@@ -440,6 +840,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
 
     var st = $("status").value;
     if (st) v.status = st;
+    if (S.origin) v.country = S.origin;
 
     var mn = parseInt($("score-min").value, 10);
     if (!isNaN(mn) && mn > 0) v.minScore = mn - 1;
@@ -474,68 +875,121 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     }
     S.loading = false;
     renderGrid();
+    saveSession();
   }
 
+  // progress shown on cards: "Ch. 0 / ?" when the total is not known yet
+  function progressText(m, entry) {
+    var text = "Ch. " + (entry.progress || 0) + " / " + (m.chapters ? m.chapters : "?");
+    text += " • Vol. " + (entry.progressVolumes || 0) + " / " + (m.volumes ? m.volumes : "?");
+    return text;
+  }
+
+  function progressPct(m, entry) {
+    if (m.chapters) return Math.min(100, Math.round(((entry.progress || 0) / m.chapters) * 100));
+    if (m.volumes) return Math.min(100, Math.round(((entry.progressVolumes || 0) / m.volumes) * 100));
+    return 0;
+  }
+
+  // Poster card. Status is a small dot + a thin bar; the poster itself stays clean.
   function card(m, entry) {
     var t = titleOf(m);
-    var cover = el("div", { class: "cover" });
+    var cover = el("div", { class: "cover" + (m.isAdult ? " adult" : "") });
     var url = m.coverImage && (m.coverImage.large || m.coverImage.medium);
     if (url) cover.appendChild(el("img", { src: url, alt: t, loading: "lazy" }));
-    if (entry) cover.appendChild(el("span", { class: "badge", text: LIST_LABEL[entry.status] || entry.status }));
+    if (entry) {
+      var dot = el("span", { class: "dot", title: LIST_LABEL[entry.status] || entry.status });
+      dot.style.background = STATUS_COLOR[entry.status] || "#888";
+      cover.appendChild(dot);
+      var pct = progressPct(m, entry);
+      if (pct > 0) {
+        var bar = el("i");
+        bar.style.width = pct + "%";
+        bar.style.background = STATUS_COLOR[entry.status] || "#888";
+        cover.appendChild(el("div", { class: "pbar" }, [bar]));
+      }
+    }
 
     var meta = [];
     if (m.startDate && m.startDate.year) meta.push(String(m.startDate.year));
     if (m.averageScore) meta.push(m.averageScore + "%");
 
-    var kids = [el("div", { class: "title", text: t }), el("div", { class: "meta", text: meta.join(" • ") })];
+    var kids = [el("div", { class: "title", text: t })];
+    var sub = subtitleOf(m);
+    if (sub) kids.push(el("div", { class: "alt", text: sub }));
+    kids.push(el("div", { class: "meta", text: meta.join(" • ") }));
     if (entry) {
-      var prog = "Ch. " + (entry.progress || 0) + (m.chapters ? "/" + m.chapters : "");
-      if (entry.progressVolumes || m.volumes) {
-        prog += " • Vol. " + (entry.progressVolumes || 0) + (m.volumes ? "/" + m.volumes : "");
-      }
-      kids.push(el("div", { class: "meta", text: prog }));
+      kids.push(el("div", { class: "meta", text: progressText(m, entry) }));
+      var st = el("div", { class: "stat", text: LIST_LABEL[entry.status] || entry.status });
+      st.style.color = STATUS_COLOR[entry.status] || "#aaa";
+      kids.push(st);
     }
 
-    return el("div", { class: "card", onclick: function () { openDetail(m.id); } }, [cover, el("div", { class: "info" }, kids)]);
+    return el("div", {
+      class: "card",
+      "data-id": String(m.id),
+      title: allTitles(m),
+      onclick: function () { S.lastCard = m.id; openDetail(m.id); }
+    }, [cover, el("div", { class: "info" }, kids)]);
+  }
+
+  function pagerButtons(box) {
+    box.appendChild(el("button", {
+      class: "btn sm", text: "← Prev", disabled: S.page <= 1,
+      onclick: function () { doSearch(S.page - 1); }
+    }));
+    box.appendChild(el("span", { class: "sub", text: "Page " + S.page + " of " + S.lastPage }));
+    box.appendChild(el("button", {
+      class: "btn sm", text: "Next →", disabled: S.page >= S.lastPage,
+      onclick: function () { doSearch(S.page + 1); }
+    }));
   }
 
   function renderGrid() {
     var grid = $("grid");
     var pager = $("pager");
+    var top = $("pager-top");
     clear(grid);
     clear(pager);
+    clear(top);
 
     if (S.loading) {
+      $("results-count").textContent = "";
       grid.appendChild(el("div", { class: "hint", text: "Loading..." }));
       return;
     }
-    if (!S.results.length) {
-      grid.appendChild(el("div", { class: "hint", text: "No novels found." }));
-      return;
-    }
-    S.results.forEach(function (m) {
-      grid.appendChild(card(m, S.myList ? S.myList[m.id] : null));
-    });
+    var hide = $("hide-mine").checked && S.myList;
+    var shown = S.results.filter(function (m) { return !(hide && S.myList[m.id]); });
+    var hidden = S.results.length - shown.length;
+    $("results-count").textContent = S.total + " results" + (hidden ? " • " + hidden + " hidden (already in your list)" : "");
 
-    pager.appendChild(el("button", {
-      class: "btn", text: "← Prev", disabled: S.page <= 1,
-      onclick: function () { doSearch(S.page - 1); }
-    }));
-    pager.appendChild(el("span", { class: "sub", text: "Page " + S.page + " of " + S.lastPage + " • " + S.total + " results" }));
-    pager.appendChild(el("button", {
-      class: "btn", text: "Next →", disabled: S.page >= S.lastPage,
-      onclick: function () { doSearch(S.page + 1); }
-    }));
+    if (!shown.length) {
+      grid.appendChild(el("div", { class: "hint", text: S.results.length ? "Everything on this page is already in your list." : "No novels found." }));
+    } else {
+      shown.forEach(function (m) {
+        grid.appendChild(card(m, S.myList ? S.myList[m.id] : null));
+      });
+    }
+    if (S.results.length) {
+      pagerButtons(pager);
+      pagerButtons(top);
+    }
   }
 
   // ---------------------------------------------------------------- my list
+  async function ensureViewer() {
+    if (S.viewerId || !TOKEN) return;
+    var v = await gql(VIEWER_QUERY);
+    S.viewerId = v.Viewer.id;
+    if (v.Viewer.mediaListOptions && v.Viewer.mediaListOptions.scoreFormat) {
+      S.scoreFormat = v.Viewer.mediaListOptions.scoreFormat;
+      if (S.current) renderDetail();
+    }
+  }
+
   async function loadMyList() {
     if (!TOKEN) throw new Error(NO_TOKEN);
-
-    if (!S.viewerId) {
-      var v = await gql("query { Viewer { id name } }");
-      S.viewerId = v.Viewer.id;
-    }
+    await ensureViewer();
 
     var map = {};
     var chunk = 1;
@@ -567,11 +1021,33 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     renderGrid();
   }
 
+  function buildListBar() {
+    LIST_SORTS.forEach(function (s) { $("list-sort").appendChild(el("option", { value: s[0], text: s[1] })); });
+    $("list-sort").addEventListener("change", function () { S.listSort = $("list-sort").value; renderList(); saveSession(); });
+    $("list-q").addEventListener("input", function () { S.listQuery = $("list-q").value; renderList(); saveSession(); });
+  }
+
+  function sortEntries(list) {
+    var by = S.listSort;
+    var name = function (e) { return titleOf(e.media).toLowerCase(); };
+    list.sort(function (a, b) {
+      var r = 0;
+      if (by === "avg") r = (b.media.averageScore || 0) - (a.media.averageScore || 0);
+      else if (by === "myscore") r = (b.score || 0) - (a.score || 0);
+      else if (by === "progress") r = progressPct(b.media, b) - progressPct(a.media, a) || (b.progress || 0) - (a.progress || 0);
+      else if (by === "status") r = (STATUS_ORDER[a.status] || 0) - (STATUS_ORDER[b.status] || 0);
+      else if (by === "updated") r = (b.updatedAt || 0) - (a.updatedAt || 0);
+      return r || name(a).localeCompare(name(b));
+    });
+  }
+
   function renderList() {
-    var bar = $("list-bar");
+    var chipsBox = $("list-chips");
     var grid = $("list-grid");
-    clear(bar);
+    clear(chipsBox);
     clear(grid);
+    $("list-q").value = S.listQuery;
+    $("list-sort").value = S.listSort;
 
     if (!TOKEN) {
       grid.appendChild(el("div", { class: "hint", text: NO_TOKEN }));
@@ -579,7 +1055,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     }
     if (!S.myList) {
       if (S.listFailed) {
-        bar.appendChild(el("button", { class: "btn", text: "Refresh", onclick: refreshList }));
+        chipsBox.appendChild(el("span", { class: "chip", text: "↻ Refresh", onclick: refreshList }));
         grid.appendChild(el("div", { class: "hint", text: "Could not load your list. Press Refresh to try again." }));
       } else {
         grid.appendChild(el("div", { class: "hint", text: "Loading your list..." }));
@@ -591,20 +1067,25 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     var filters = [["ALL", "All"]].concat(LIST_STATUS).concat([["REPEATING", "Rereading"]]);
     filters.forEach(function (f) {
       var n = f[0] === "ALL" ? entries.length : entries.filter(function (e) { return e.status === f[0]; }).length;
-      if (f[0] === "REPEATING" && n === 0) return;
-      bar.appendChild(el("span", {
+      if (n === 0 && f[0] !== "ALL") return;           // empty statuses are hidden
+      chipsBox.appendChild(el("span", {
         class: "chip" + (S.listFilter === f[0] ? " on" : ""),
         text: f[1] + " (" + n + ")",
-        onclick: function () { S.listFilter = f[0]; renderList(); }
+        onclick: function () { S.listFilter = f[0]; renderList(); saveSession(); }
       }));
     });
-    bar.appendChild(el("button", { class: "btn", text: "Refresh", onclick: refreshList }));
+    chipsBox.appendChild(el("span", { class: "chip", text: "↻ Refresh", onclick: refreshList }));
 
-    var shown = entries.filter(function (e) { return S.listFilter === "ALL" || e.status === S.listFilter; });
-    shown.sort(function (a, b) { return titleOf(a.media).localeCompare(titleOf(b.media)); });
+    var q = S.listQuery.trim().toLowerCase();
+    var shown = entries.filter(function (e) {
+      if (S.listFilter !== "ALL" && e.status !== S.listFilter) return false;
+      if (!q) return true;
+      return (allTitles(e.media) + " " + titleOf(e.media)).toLowerCase().indexOf(q) !== -1;
+    });
+    sortEntries(shown);
 
     if (!shown.length) {
-      grid.appendChild(el("div", { class: "hint", text: "No novels here yet." }));
+      grid.appendChild(el("div", { class: "hint", text: entries.length ? "Nothing matches." : "No novels in your list yet." }));
       return;
     }
     shown.forEach(function (e) { grid.appendChild(card(e.media, e)); });
@@ -612,40 +1093,83 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
 
   // ----------------------------------------------------------------- detail
   function backFromDetail() {
+    if (S.history.length) {
+      var prev = S.history.pop();
+      openDetail(prev, true);
+      return;
+    }
     S.current = null;
     showView(S.tab);
+    restoreScroll();
   }
 
-  async function openDetail(id) {
+  // bring the card we came from back into view (the page scrolls inside Seanime)
+  function restoreScroll() {
+    if (!S.lastCard) return;
+    var gridId = S.tab === "list" ? "list-grid" : "grid";
+    var target = document.querySelector("#" + gridId + ' .card[data-id="' + S.lastCard + '"]');
+    if (target) {
+      try { target.scrollIntoView({ block: "center" }); } catch (err) { /* ignore */ }
+    }
+  }
+
+  async function openDetail(id, fromBack) {
     showError("");
+    if (!fromBack && S.current && S.current.id !== id) S.history.push(S.current.id);
     showView("detail");
     var box = $("view-detail");
-    clear(box);
-    box.appendChild(el("div", { class: "hint", text: "Loading..." }));
     window.scrollTo(0, 0);
     try { box.scrollIntoView(); } catch (err) { /* ignore */ }
     try {
-      var d = await gql(DETAIL_QUERY, { id: id });
-      S.current = d.Media;
+      var cached = S.detailCache[id];
+      if (!cached || Date.now() - cached.at > 300000) {
+        clear(box);
+        box.appendChild(el("div", { class: "hint", text: "Loading..." }));
+        var d = await gql(DETAIL_QUERY, { id: id });
+        cached = { at: Date.now(), media: d.Media };
+        S.detailCache[id] = cached;
+      }
+      S.current = cached.media;
+      S.spoilers = settings.spoilerTags === "visible";
       renderDetail();
     } catch (err) {
       showError("Could not load novel: " + err.message);
-      backFromDetail();
+      S.current = null;
+      S.history = [];
+      showView(S.tab);
+    }
+  }
+
+  function applyEntry(m, e) {
+    m.mediaListEntry = {
+      id: e.id, status: e.status, progress: e.progress, progressVolumes: e.progressVolumes,
+      score: e.score, startedAt: e.startedAt, completedAt: e.completedAt, repeat: e.repeat, notes: e.notes
+    };
+    if (S.myList) {
+      S.myList[m.id] = {
+        id: e.id, status: e.status, progress: e.progress, progressVolumes: e.progressVolumes,
+        score: e.score, updatedAt: Math.floor(Date.now() / 1000), media: m
+      };
     }
   }
 
   async function save(fields) {
     var m = S.current;
     showError("");
+    var entry = m.mediaListEntry;
     var vars = { mediaId: m.id };
     Object.keys(fields).forEach(function (k) { vars[k] = fields[k]; });
+    // auto-complete when the last known chapter / volume is reached
+    if (settings.autoComplete && vars.status === undefined) {
+      if ((vars.progress !== undefined && m.chapters && vars.progress >= m.chapters) ||
+          (vars.progressVolumes !== undefined && m.volumes && vars.progressVolumes >= m.volumes)) {
+        vars.status = "COMPLETED";
+      }
+    }
+    if (!entry && vars.status === undefined) vars.status = "CURRENT";
     try {
       var d = await gql(SAVE_MUTATION, vars);
-      var e = d.SaveMediaListEntry;
-      m.mediaListEntry = { id: e.id, status: e.status, progress: e.progress, progressVolumes: e.progressVolumes };
-      if (S.myList) {
-        S.myList[m.id] = { id: e.id, status: e.status, progress: e.progress, progressVolumes: e.progressVolumes, media: m };
-      }
+      applyEntry(m, d.SaveMediaListEntry);
       renderDetail();
       renderGrid();
       renderList();
@@ -670,51 +1194,232 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     }
   }
 
-  function bump(field, delta, total, current) {
-    var next = current + delta;
-    if (next < 0) next = 0;
-    if (total && next > total) next = total;
-    if (next === current) return;
-    var f = {};
-    f[field] = next;
-    if (!S.current.mediaListEntry) f.status = "CURRENT";
-    save(f);
+  async function toggleFavourite() {
+    var m = S.current;
+    showError("");
+    try {
+      await gql(FAVOURITE_MUTATION, { id: m.id });
+      m.isFavourite = !m.isFavourite;
+      renderDetail();
+    } catch (err) {
+      showError("Could not change the favourite: " + err.message);
+    }
   }
 
-  function stepper(label, field, total, current) {
+  // chapters: -1 / +1 / typed number / quick step
+  function chapterControl(m, entry) {
+    var total = m.chapters;
+    var cur = entry ? entry.progress || 0 : 0;
+    function setTo(n) {
+      n = Math.max(0, n);
+      if (total && n > total) n = total;
+      if (n === cur) return;
+      save({ progress: n });
+    }
+    var input = el("input", { type: "number", min: "0", value: String(cur) });
+    input.addEventListener("change", function () {
+      var n = parseInt(input.value, 10);
+      setTo(isNaN(n) ? cur : n);
+      input.value = String(cur);
+    });
     return el("div", { class: "stepper" }, [
-      el("span", { class: "sub", text: label }),
-      el("button", { class: "btn", text: "−", onclick: function () { bump(field, -1, total, current); } }),
-      el("strong", { text: current + (total ? " / " + total : "") }),
-      el("button", { class: "btn", text: "+", onclick: function () { bump(field, 1, total, current); } })
+      el("span", { class: "lab", text: "Chapters" }),
+      el("button", { class: "btn sm", text: "−", onclick: function () { setTo(cur - 1); } }),
+      input,
+      el("span", { class: "sub", text: "/ " + (total ? total : "?") }),
+      el("button", { class: "btn sm", text: "+", onclick: function () { setTo(cur + 1); } }),
+      el("button", { class: "btn sm", text: "+" + settings.quickStep, title: "Quick step (Settings)", onclick: function () { setTo(cur + settings.quickStep); } })
     ]);
+  }
+
+  // volumes: numbered pills when the total is known, a number box otherwise
+  function volumeControl(m, entry) {
+    var total = m.volumes;
+    var cur = entry ? entry.progressVolumes || 0 : 0;
+    var wrap = el("div", { class: "stepper", style: "align-items:flex-start" });
+    wrap.appendChild(el("span", { class: "lab", text: "Volumes" }));
+
+    function setTo(n) {
+      if (n === cur) return;
+      save({ progressVolumes: n });
+    }
+
+    if (total && total > 0 && total <= 80) {
+      var box = el("div", { style: "display:flex;flex-direction:column;gap:6px" });
+      box.appendChild(el("strong", { text: cur + " / " + total }));
+      var pills = el("div", { class: "pills" });
+      for (var i = 1; i <= total; i++) {
+        (function (n) {
+          pills.appendChild(el("span", {
+            class: "pill" + (n === cur ? " on" : (n < cur ? " upto" : "")),
+            text: String(n),
+            onclick: function () { setTo(n === cur ? 0 : n); }   // the active pill again resets to 0
+          }));
+        })(i);
+      }
+      box.appendChild(pills);
+      wrap.appendChild(box);
+    } else {
+      // total unknown (or very long): no pills, just a number
+      var input = el("input", { type: "number", min: "0", value: String(cur) });
+      input.addEventListener("change", function () {
+        var n = parseInt(input.value, 10);
+        setTo(isNaN(n) ? cur : Math.max(0, total ? Math.min(total, n) : n));
+        input.value = String(cur);
+      });
+      wrap.appendChild(input);
+      wrap.appendChild(el("span", { class: "sub", text: "/ " + (total ? total : "?") }));
+    }
+    return wrap;
+  }
+
+  // score input that follows the AniList score format of the user
+  function scoreControl(entry) {
+    var fmt = S.scoreFormat;
+    var cur = entry && entry.score ? entry.score : 0;
+    var ctl;
+    if (fmt === "POINT_100") {
+      ctl = el("input", { type: "number", min: "0", max: "100", step: "1", value: cur ? String(cur) : "" });
+    } else if (fmt === "POINT_10_DECIMAL") {
+      ctl = el("input", { type: "number", min: "0", max: "10", step: "0.1", value: cur ? String(cur) : "" });
+    } else {
+      var max = fmt === "POINT_5" ? 5 : (fmt === "POINT_3" ? 3 : 10);
+      ctl = el("select");
+      for (var i = 0; i <= max; i++) {
+        var label = i === 0 ? "No score" : (fmt === "POINT_5" ? new Array(i + 1).join("★") : (fmt === "POINT_3" ? ["", "😞", "😐", "🙂"][i] : String(i)));
+        ctl.appendChild(el("option", { value: String(i), text: label }));
+      }
+      ctl.value = String(Math.max(0, Math.min(max, Math.round(cur))));   // never an option that does not exist
+    }
+    return ctl;
+  }
+
+  function dateInput(d) {
+    var v = "";
+    if (d && d.year) v = d.year + "-" + (d.month < 10 ? "0" : "") + (d.month || 1) + "-" + (d.day < 10 ? "0" : "") + (d.day || 1);
+    return el("input", { type: "date", value: v });
+  }
+  function dateValue(input) {
+    if (!input.value) return { year: null, month: null, day: null };
+    var p = input.value.split("-");
+    return { year: parseInt(p[0], 10), month: parseInt(p[1], 10), day: parseInt(p[2], 10) };
+  }
+  function field(label, ctl) {
+    return el("div", {}, [el("span", { class: "lbl", text: label }), ctl]);
+  }
+
+  function entryForm(m, entry) {
+    var score = scoreControl(entry);
+    var started = dateInput(entry && entry.startedAt);
+    var completed = dateInput(entry && entry.completedAt);
+    var repeat = el("input", { type: "number", min: "0", value: String(entry && entry.repeat ? entry.repeat : 0) });
+    var notes = el("textarea", { rows: "3", placeholder: "Private notes" });
+    notes.value = entry && entry.notes ? entry.notes : "";
+
+    var saveBtn = el("button", { class: "btn primary", text: "Save details" });
+    saveBtn.addEventListener("click", function () {
+      var fields = {
+        startedAt: dateValue(started),
+        completedAt: dateValue(completed),
+        repeat: Math.max(0, parseInt(repeat.value, 10) || 0),
+        notes: notes.value
+      };
+      var sv = parseFloat(score.value);
+      fields.score = isNaN(sv) ? 0 : sv;
+      save(fields);
+    });
+
+    return el("div", { style: "display:flex;flex-direction:column;gap:10px" }, [
+      el("div", { class: "form" }, [
+        field("Score", score), field("Started", started), field("Completed", completed), field("Rereads", repeat)
+      ]),
+      field("Notes", notes),
+      el("div", { class: "row" }, [saveBtn])
+    ]);
+  }
+
+  function creditsOf(m) {
+    var out = [];
+    var want = ["story", "original", "author", "writer", "art", "illustration", "character design"];
+    ((m.staff && m.staff.edges) || []).forEach(function (e) {
+      var role = String(e.role || "");
+      var low = role.toLowerCase();
+      var ok = want.some(function (w) { return low.indexOf(w) !== -1; }) && low.indexOf("translat") === -1;
+      if (ok && out.length < 4) out.push({ role: role, name: e.node.name.full });
+    });
+    return out;
+  }
+
+  function rankingText(r) {
+    var kind = r.type === "RATED" ? "Highest Rated" : "Most Popular";
+    var when = r.allTime ? "All Time" : ((r.season ? pretty(r.season) + " " : "") + (r.year || ""));
+    return { rank: "#" + r.rank, text: kind + " " + when };
+  }
+
+  function sidePanel(m) {
+    var side = el("div", { class: "d-side" });
+
+    var credits = creditsOf(m);
+    if (credits.length) {
+      var c = el("div", { class: "side-card" }, [el("h3", { text: "Credits" })]);
+      credits.forEach(function (x) { c.appendChild(el("div", {}, [el("span", { class: "sub", text: x.role + ": " }), x.name])); });
+      side.appendChild(c);
+    }
+
+    var ranks = (m.rankings || []).slice(0, 4);
+    if (ranks.length) {
+      var rk = el("div", { class: "side-card" }, [el("h3", { text: "Rankings" })]);
+      ranks.forEach(function (r) {
+        var t = rankingText(r);
+        rk.appendChild(el("div", { class: "rank" }, [el("b", { text: t.rank + " " }), t.text]));
+      });
+      side.appendChild(rk);
+    }
+
+    var tags = (m.tags || []).slice().sort(function (a, b) { return (b.rank || 0) - (a.rank || 0); });
+    if (tags.length) {
+      var spoilerCount = tags.filter(function (t) { return t.isMediaSpoiler || t.isGeneralSpoiler; }).length;
+      var tc = el("div", { class: "side-card" }, [el("h3", { text: "Tags" })]);
+      var row = el("div", { class: "tagrow" });
+      tags.forEach(function (t) {
+        var spoiler = t.isMediaSpoiler || t.isGeneralSpoiler;
+        if (spoiler && !S.spoilers) return;
+        row.appendChild(el("span", { class: "tag" + (spoiler ? " spoiler" : "") }, [t.name, el("em", { text: (t.rank || 0) + "%" })]));
+      });
+      tc.appendChild(row);
+      if (spoilerCount) {
+        tc.appendChild(el("button", {
+          class: "linklike",
+          text: S.spoilers ? "Hide spoiler tags" : "Show " + spoilerCount + " spoiler tag(s)",
+          onclick: function () { S.spoilers = !S.spoilers; renderDetail(); }
+        }));
+      }
+      side.appendChild(tc);
+    }
+    return side;
   }
 
   // Ask the plugin (and so Seanime) to open the native anime / manga page.
   function openNative(type, id) {
     if (window.webview && typeof window.webview.send === "function") {
-      window.webview.send("open-media", { type: type, id: id });
+      window.webview.send("open-media", { type: type, id: id, from: S.current ? S.current.id : null });
     } else {
       showError("Cannot reach Seanime from this page, use the AniList link instead.");
     }
   }
 
   function personRow(node, lines, role) {
-    var img = node.image && node.image.medium;
     var info = el("div", {}, [el("div", { class: "pname", text: node.name.full })]);
     lines.forEach(function (l) { if (l) info.appendChild(el("div", { class: "psub", text: l })); });
     if (role) info.appendChild(el("div", { class: "prole", text: role }));
-    return el("div", { class: "prow" }, [
-      img ? el("img", { src: img, alt: node.name.full, loading: "lazy" }) : el("div", { class: "pph" }),
-      info
-    ]);
+    return el("div", { class: "prow" }, [avatar(node.name.full, node.image && node.image.medium), info]);
   }
 
   // Poster card for a relation or a recommendation: novels open here,
   // anime / manga open Seanime's own page.
   function mediaCard(n, tag) {
-    var isNovel = n.type === "MANGA" && n.format === "NOVEL";
-    var poster = el("div", { class: "cover" });
+    var novel = isNovel(n);
+    var poster = el("div", { class: "cover" + (n.isAdult ? " adult" : "") });
     var url = n.coverImage && (n.coverImage.large || n.coverImage.medium);
     if (url) poster.appendChild(el("img", { src: url, alt: titleOf(n), loading: "lazy" }));
     if (tag) poster.appendChild(el("span", { class: "reltag", text: tag }));
@@ -723,21 +1428,25 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     if (n.format) sub.push(FORMAT_LABEL[n.format] || pretty(n.format));
     if (n.startDate && n.startDate.year) sub.push(String(n.startDate.year));
 
+    var st = (n.mediaListEntry && n.mediaListEntry.status) || (novel && S.myList && S.myList[n.id] && S.myList[n.id].status) || "";
+    var kids = [
+      el("div", { class: "title", text: titleOf(n) }),
+      el("div", { class: "meta", text: sub.join(" • ") })
+    ];
+    if (st) {
+      var sl = el("div", { class: "stat", text: listLabel(n.type, st) });
+      sl.style.color = STATUS_COLOR[st] || "#aaa";
+      kids.push(sl);
+    }
     var attrs = {
-      class: "card",
+      class: "card" + (st === "COMPLETED" ? " done" : ""),
+      title: allTitles(n) + (novel ? "" : " (opens the Seanime page)"),
       onclick: function () {
-        if (isNovel) openDetail(n.id);
+        if (novel) openDetail(n.id);
         else openNative(n.type === "ANIME" ? "ANIME" : "MANGA", n.id);
       }
     };
-    if (!isNovel) attrs.title = "Opens the Seanime page";
-    return el("div", attrs, [
-      poster,
-      el("div", { class: "info" }, [
-        el("div", { class: "title", text: titleOf(n) }),
-        el("div", { class: "meta", text: sub.join(" • ") })
-      ])
-    ]);
+    return el("div", attrs, [poster, el("div", { class: "info" }, kids)]);
   }
 
   function relCard(e) { return mediaCard(e.node, pretty(e.relationType)); }
@@ -762,17 +1471,24 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
 
     var head = el("div", { class: "d-head" });
     var coverUrl = m.coverImage && (m.coverImage.extraLarge || m.coverImage.large);
-    if (coverUrl) head.appendChild(el("img", { class: "d-cover", src: coverUrl, alt: titleOf(m) }));
+    if (coverUrl) head.appendChild(el("img", { class: "d-cover" + (m.isAdult ? " adult" : ""), src: coverUrl, alt: titleOf(m) }));
 
     var main = el("div", { class: "d-main" });
-    main.appendChild(el("h1", { text: titleOf(m) }));
-    if (m.title.english && m.title.english !== m.title.romaji) main.appendChild(el("div", { class: "subtitle", text: m.title.english }));
-    if (m.title.native) main.appendChild(el("div", { class: "sub", text: m.title.native }));
+    main.appendChild(el("h1", { text: titleOf(m), title: allTitles(m) }));
+    var sub = subtitleOf(m);
+    if (sub) main.appendChild(el("div", { class: "subtitle", text: sub }));
+    var others = [m.title.romaji, m.title.english, m.title.native].filter(function (x) { return x && x !== titleOf(m) && x !== sub; });
+    if (others.length) main.appendChild(el("div", { class: "sub", text: others.join(" / ") }));
+
+    var credits = creditsOf(m);
+    if (credits.length) {
+      main.appendChild(el("div", { class: "credits", text: credits.map(function (c) { return c.role + ": " + c.name; }).join("  •  ") }));
+    }
 
     // progress / list status / start date
     var metaRow = el("div", { class: "metarow" });
     if (entry) {
-      metaRow.appendChild(el("strong", { text: (entry.progress || 0) + (m.chapters ? "/" + m.chapters : "") }));
+      metaRow.appendChild(el("strong", { text: (entry.progress || 0) + "/" + (m.chapters ? m.chapters : "?") }));
       metaRow.appendChild(el("span", { text: LIST_LABEL[entry.status] || entry.status }));
     } else if (TOKEN) {
       metaRow.appendChild(el("span", { class: "sub", text: "Not in your list" }));
@@ -789,7 +1505,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     (m.genres || []).forEach(function (x) { genreRow.appendChild(el("span", { text: x })); });
     if (genreRow.children.length) main.appendChild(genreRow);
 
-    // facts (nothing removed: status, dates, size, readers, source)
+    // facts
     var facts = [];
     if (m.status) facts.push(pretty(m.status));
     if (m.startDate && m.startDate.year) facts.push("Started " + fmtDate(m.startDate));
@@ -798,6 +1514,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     if (m.volumes) facts.push(m.volumes + " volumes");
     if (m.averageScore) facts.push(m.averageScore + "% average");
     if (m.popularity) facts.push(m.popularity + " readers");
+    if (m.countryOfOrigin) facts.push("Origin: " + m.countryOfOrigin);
     if (m.source) facts.push("Source: " + pretty(m.source));
     var factsRow = el("div", { class: "facts" });
     facts.forEach(function (f) { factsRow.appendChild(el("span", { class: "fact", text: f })); });
@@ -818,19 +1535,59 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
       }
     }
 
-    // AniList link
+    // action row: AniList, copy link, favourite, read/store link, Chronological Order, Next
     var aniUrl = m.siteUrl || ("https://anilist.co/manga/" + m.id);
-    var linkKids = [
-      el("a", { class: "btn", href: aniUrl, target: "_blank", rel: "noopener noreferrer", text: "Open on AniList ↗" })
-    ];
-    linkKids.push(el("button", {
-      class: "btn",
-      text: "Read order",
+    var actions = el("div", { class: "extlink" });
+    actions.appendChild(el("a", { class: "btn", href: aniUrl, target: "_blank", rel: "noopener noreferrer", text: "Open on AniList ↗" }));
+    var copyBtn = el("button", { class: "btn", text: "Copy link" });
+    copyBtn.addEventListener("click", function () { copyText(aniUrl, copyBtn); });
+    actions.appendChild(copyBtn);
+    if (TOKEN) {
+      actions.appendChild(el("button", {
+        class: "btn" + (m.isFavourite ? " primary" : ""),
+        text: m.isFavourite ? "♥ Favourite" : "♡ Favourite",
+        onclick: toggleFavourite
+      }));
+    }
+
+    var linkForm = el("div", { class: "row hidden", style: "margin-top:10px;max-width:640px" });
+    var linkInput = el("input", { type: "text", placeholder: "https://... (J-Novel Club, BookWalker, NovelUpdates, ...)" });
+    linkInput.value = S.links[m.id] || "";
+    var linkSave = el("button", { class: "btn primary", text: "Save" });
+    linkSave.addEventListener("click", function () {
+      var u = linkInput.value.trim();
+      if (u && u.indexOf("http://") !== 0 && u.indexOf("https://") !== 0) { showError("The link has to start with http:// or https://"); return; }
+      if (u) S.links[m.id] = u; else delete S.links[m.id];
+      persist("links", S.links);
+      showError("");
+      renderDetail();
+    });
+    linkForm.appendChild(linkInput);
+    linkForm.appendChild(linkSave);
+    function editLink() { linkForm.classList.toggle("hidden"); }
+    if (S.links[m.id]) {
+      actions.appendChild(el("a", { class: "btn", href: S.links[m.id], target: "_blank", rel: "noopener noreferrer", text: "Read / Store ↗" }));
+      actions.appendChild(el("button", { class: "btn", text: "✎", title: "Edit the read / store link", onclick: editLink }));
+    } else {
+      actions.appendChild(el("button", { class: "btn", text: "+ Read / Store link", onclick: editLink }));
+    }
+
+    var orderBtn = el("button", {
+      class: "btn ico-btn",
       title: "Opens the Chronological Order extension (it has to be installed)",
       onclick: function () { openOrder(m); }
-    }));
-    linkKids.push(el("span", { class: "sub", text: aniUrl }));
-    main.appendChild(el("div", { class: "extlink" }, linkKids));
+    });
+    orderBtn.innerHTML = ICON_ORDER + "<span>Chronological Order</span>";
+    actions.appendChild(orderBtn);
+    var nextBtn = el("button", {
+      class: "btn ico-btn",
+      title: "Jump to the next entry of this series (needs the Chronological Order extension)",
+      onclick: function () { openNext(m); }
+    });
+    nextBtn.innerHTML = ICON_NEXT + "<span>Next</span>";
+    actions.appendChild(nextBtn);
+    main.appendChild(actions);
+    main.appendChild(linkForm);
 
     // list controls
     var panel = el("div", { class: "panel" });
@@ -851,8 +1608,9 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
       });
       panel.appendChild(row);
 
-      panel.appendChild(stepper("Chapters", "progress", m.chapters, entry ? entry.progress || 0 : 0));
-      panel.appendChild(stepper("Volumes", "progressVolumes", m.volumes, entry ? entry.progressVolumes || 0 : 0));
+      panel.appendChild(chapterControl(m, entry));
+      panel.appendChild(volumeControl(m, entry));
+      panel.appendChild(entryForm(m, entry));
 
       if (entry) {
         panel.appendChild(el("div", {}, [el("button", { class: "btn danger", text: "Remove from list", onclick: removeEntry })]));
@@ -861,6 +1619,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     main.appendChild(panel);
 
     head.appendChild(main);
+    head.appendChild(sidePanel(m));
     inner.appendChild(head);
     hero.appendChild(inner);
     box.appendChild(hero);
@@ -912,75 +1671,103 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     box.appendChild(sec);
   }
 
-  // ------------------------------------------------------------------ start
-  $("tab-search").addEventListener("click", function () {
-    S.tab = "search";
-    showView("search");
-  });
-
-  $("tab-list").addEventListener("click", function () {
-    S.tab = "list";
-    showView("list");
-    renderList();
-    if (TOKEN && !S.myList) refreshList();
-  });
-
-  buildFilters();
-  if (TOKEN) S.tab = "list";   // "Novels" opens on My List (Search when there is no AniList token)
-  showView(S.tab);
-  renderGrid();
-  renderList();
-
-  if (!TOKEN) {
-    $("notice").textContent = NO_TOKEN;
-    $("notice").classList.remove("hidden");
+  // ------------------------------------------------------ start / plugin link
+  function openOrder(m) {
+    if (window.webview && typeof window.webview.send === "function") window.webview.send("open-order", { id: m.id });
+    else showError("Cannot reach Seanime from this page.");
+  }
+  function openNext(m) {
+    if (window.webview && typeof window.webview.send === "function") window.webview.send("open-next", { id: m.id });
+    else showError("Cannot reach Seanime from this page.");
   }
 
-  loadTags();
-  var listLoad = TOKEN
-    ? loadMyList().catch(function (err) { S.listFailed = true; showError("Could not load your list: " + err.message); })
-    : Promise.resolve();
-  doSearch(1);
-  listLoad.then(function () { renderGrid(); renderList(); });
-
-  // ---- link with the plugin: "open this novel" requests (from the Chronological Order map)
-  function openOrder(m) {
-    if (window.webview && typeof window.webview.send === "function") {
-      window.webview.send("open-order", { id: m.id });
-    } else {
-      showError("Cannot reach Seanime from this page.");
+  function handleEnv(env) {
+    if (env.openNovelId && env.openSeq && env.openSeq !== S.handledSeq && env.openAt && Date.now() - env.openAt < 20000) {
+      S.handledSeq = env.openSeq;
+      S.history = [];
+      openDetail(env.openNovelId);
+      send("opened");
     }
   }
 
   function applyEnv(env) {
     if (!env) return;
-    if (env.openNovelId && env.openSeq && env.openSeq !== S.handledSeq && env.openAt && Date.now() - env.openAt < 20000) {
-      S.handledSeq = env.openSeq;
-      openDetail(env.openNovelId);
-      if (window.webview && typeof window.webview.send === "function") window.webview.send("opened");
-    }
+    if (!S.started) { S.pendingEnv = env; return; }
+    handleEnv(env);
   }
 
+  function start() {
+    if (S.started) return;
+    S.started = true;
+
+    settings = merge(DEFAULT_SETTINGS, loadStore("settings", {}));
+    S.links = loadStore("links", {});
+    applySettings();
+
+    var ss = loadStore("session", null);
+    var fresh = ss && ss.at && Date.now() - ss.at < 600000;
+    S.origin = settings.origin || "";
+    S.listSort = settings.listSort;
+    if (fresh) restoreSession(ss);
+
+    renderGenreChips();
+    renderTagChips();
+    renderOriginPills();
+    applyFiltersOpen();
+
+    var startTab = "search";
+    if (TOKEN) {
+      var wanted = fresh && ss.tab && ss.tab !== "settings" ? ss.tab : settings.startTab;
+      startTab = wanted === "list" ? "list" : "search";
+    }
+    S.tab = startTab;
+    showView(startTab);
+
+    if (!TOKEN) {
+      $("notice").textContent = NO_TOKEN;
+      $("notice").classList.remove("hidden");
+    }
+
+    loadTags(false);
+    var listLoad = TOKEN
+      ? loadMyList().catch(function (err) { S.listFailed = true; showError("Could not load your list: " + err.message); })
+      : Promise.resolve();
+    doSearch(fresh && ss.page ? ss.page : 1);
+    renderList();
+    listLoad.then(function () { renderGrid(); renderList(); });
+
+    if (S.pendingEnv) { var env = S.pendingEnv; S.pendingEnv = null; handleEnv(env); }
+  }
+
+  function begin(store) {
+    if (store) {
+      Object.keys(store).forEach(function (k) { if (store[k]) BOOT[k] = store[k]; });
+    }
+    start();
+  }
+
+  $("tab-search").addEventListener("click", function () { setTab("search"); });
+  $("tab-list").addEventListener("click", function () { setTab("list"); });
+  $("tab-settings").addEventListener("click", function () { setTab("settings"); });
+
+  buildFilters();
+  buildListBar();
+
   if (window.webview && typeof window.webview.on === "function") {
+    // the plugin sends the saved data right after "ready"; if nothing arrives we start with what the page was built with
+    window.webview.on("boot", function (b) { if (b && b.rev && !S.started) begin(b.store); });
     window.webview.on("env", applyEnv);
     window.webview.send("ready");
+    setTimeout(function () { if (!S.started) begin(null); }, 900);
+  } else {
+    begin(null);
   }
 })();
 </script>
 </body>
 </html>`;
 
-    const webview = ctx.newWebview({
-      slot: "screen",
-      fullWidth: true,
-      autoHeight: true,
-      sidebar: {
-        label: "Novels",
-        icon: ICON,
-      },
-    });
-
-    // Reads the AniList token and, when it cannot, says exactly why.
+    // ---------------------------------------------------------------- helpers
     function readToken() {
       if (
         typeof $database === "undefined" ||
@@ -990,7 +1777,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
         return {
           token: "",
           reason:
-            "$database is not available, so the 'database' permission is not active for the installed extension. Update the installed manifest (scopes: database + anilist-token), then reload the extension and accept the permissions.",
+            "$database is not available, so the 'database' permission is not active for the installed extension. Update the installed manifest (scopes: storage, database + anilist-token), then reload the extension and accept the permissions.",
         };
       }
       try {
@@ -1018,11 +1805,56 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
       return JSON.stringify(String(s)).split("<").join("\\u003c");
     }
 
+    // ---------------------------------------------------------------- saved data
+    // The page is sandboxed (no localStorage), so settings, links, the tag cache and the
+    // last session are kept here with $storage and handed to the page when it opens.
+    const store = {};
+    STORE_KEYS.forEach((k) => {
+      store[k] = "";
+      try {
+        const v = $storage.get("nv_" + k);
+        if (typeof v === "string") store[k] = v;
+      } catch (e) {
+        /* no storage permission: the page still works for this session */
+      }
+    });
+
+    function saveStore(key, value) {
+      if (STORE_KEYS.indexOf(key) === -1) return;
+      store[key] = String(value || "");
+      try {
+        $storage.set("nv_" + key, store[key]);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+
+    const boot = ctx.state({ rev: 0, store: {} });
+
+    // ---------------------------------------------------------------- the screen
+    const webview = ctx.newWebview({
+      slot: "screen",
+      fullWidth: true,
+      autoHeight: true,
+      sidebar: {
+        label: "Novels",
+        icon: ICON,
+      },
+    });
+
+    webview.channel.sync("boot", boot);
+
+    webview.channel.on("persist", (msg) => {
+      if (msg) saveStore(msg.key, msg.value);
+    });
+
     // The page asks us to open an anime / manga in Seanime's own screens.
     webview.channel.on("open-media", (msg) => {
       try {
         const id = parseInt(msg && msg.id, 10);
         if (!id || id < 1) return;
+        const from = parseInt(msg && msg.from, 10);
+        if (from) resume = { id: from, at: Date.now() }; // come back to the same novel afterwards
         const path = msg.type === "ANIME" ? "/entry" : "/manga/entry";
         ctx.screen.navigateTo(path, { id: String(id) });
       } catch (e) {
@@ -1047,7 +1879,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
     }
     webview.channel.sync("env", env);
 
-    let resume = null; // novel we sent to Chronological Order: reopen it when the user comes back
+    let resume = null; // novel we left from: reopen it when the user comes back
 
     webview.channel.on("ready", () => {
       const patch = { nonce: Date.now() };
@@ -1057,6 +1889,7 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
         patch.openAt = Date.now();
       }
       resume = null;
+      boot.set({ rev: Date.now(), store: Object.assign({}, store) });
       patchEnv(patch);
       // Re-read the current address, so a "?novel=" request is picked up even if we missed the event.
       try {
@@ -1084,6 +1917,25 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
         console.error(
           TAG,
           "could not open Chronological Order:",
+          e && e.message ? e.message : e,
+        );
+      }
+    });
+
+    webview.channel.on("open-next", (msg) => {
+      try {
+        const id = parseInt(msg && msg.id, 10);
+        if (!id || id < 1) return;
+        resume = { id: id, at: Date.now() };
+        ctx.screen.navigateTo("/webview", {
+          id: PEER,
+          jump: String(id),
+          mediaType: "MANGA",
+        });
+      } catch (e) {
+        console.error(
+          TAG,
+          "could not ask for the next entry:",
           e && e.message ? e.message : e,
         );
       }
@@ -1128,9 +1980,9 @@ h2{font-size:26px;font-weight:700;margin:34px 0 14px;letter-spacing:-.01em}
         if (!auth.token) console.warn(TAG, "no AniList token:", auth.reason);
       }
       // A function replacer avoids "$" patterns in the replacement string.
-      return PAGE_HTML.replace("__ANILIST_TOKEN__", () =>
-        jsString(auth.token),
-      ).replace("__TOKEN_REASON__", () => jsString(auth.reason));
+      return PAGE_HTML.replace("__ANILIST_TOKEN__", () => jsString(auth.token))
+        .replace("__TOKEN_REASON__", () => jsString(auth.reason))
+        .replace("__BOOT__", () => jsString(JSON.stringify(store)));
     });
 
     console.log(TAG, "ready");

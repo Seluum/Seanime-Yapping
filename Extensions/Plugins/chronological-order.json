@@ -1,11 +1,11 @@
 {
   "id": "chronological-order",
   "name": "Chronological Order",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "manifestURI": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/refs/heads/main/Extensions/Plugins/chronological-order.json",
   "language": "javascript",
   "type": "plugin",
-  "description": "A zoomable map of everything related to an anime or manga (sequels, side stories, spin-offs, adaptations), light novels included. Works with the Novel Viewer extension when it is installed.",
+  "description": "A zoomable map of everything related to an anime or manga (sequels, side stories, spin-offs, adaptations), light novels included, plus a Next button that jumps to the next entry you have not completed. Works with the Novel Viewer extension.",
   "author": "Seluum",
   "icon": "",
   "website": "",
@@ -15,11 +15,11 @@
   "plugin": {
     "version": "1",
     "permissions": {
-      "scopes": ["database", "anilist-token"],
+      "scopes": ["storage", "database", "anilist-token"],
       "allow": {
         "networkAccess": {
           "allowedDomains": ["graphql.anilist.co"],
-          "reasoning": "Load the relations of a series from the AniList API (the token is only used to show your list status)."
+          "reasoning": "Load the relations of a series from the AniList API (the token only adds your list status and lets Next skip what you finished). Storage remembers where novels should open."
         }
       }
     }

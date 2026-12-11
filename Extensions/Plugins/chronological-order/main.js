@@ -3,20 +3,23 @@
 /// <reference path="./core.d.ts" />
 
 /**
- * Chronological Order - Seanime plugin
+ * Chronological Order - Seanime plugin (v2)
  *
- * Adds a button to anime and manga pages that opens a zoomable / pannable map of
- * everything related to a series (sequels, prequels, side stories, spin-offs,
- * adaptations...), light novels included. Earlier / source entries are on the left.
+ * Adds two buttons to anime and manga pages:
+ *   - Chronological order: a zoomable / pannable map of everything related to a series
+ *     (sequels, prequels, side stories, spin-offs, adaptations...), light novels included.
+ *   - Next: jumps straight to the next entry of the series you have not completed yet,
+ *     and when there is none left, to the novel / manga the series is based on.
  *
  * Works alone, and works together with the "Novel Viewer" plugin:
  *   - novels always appear in the map; clicking one asks Novel Viewer to open it
- *   - without Novel Viewer installed, clicking a novel simply does nothing useful
- *   - Novel Viewer always shows a "Read order" button that opens this map
+ *   - the "Open novels in" setting (Filters menu) switches that to the AniList website,
+ *     for people who do not have Novel Viewer
+ *   - Novel Viewer always shows "Chronological Order" and "Next" buttons that use this plugin
  *
  * Manifest "plugin" block:
  *   "permissions": {
- *     "scopes": ["database", "anilist-token"],
+ *     "scopes": ["storage", "database", "anilist-token"],
  *     "allow": { "networkAccess": { "allowedDomains": ["graphql.anilist.co"], "reasoning": "..." } }
  *   }
  *
@@ -28,10 +31,13 @@ function init() {
   $ui.register((ctx) => {
     const TAG = "[chronological-order]";
     const SELF = "chronological-order";
-    const PEER = "novel-viewer";
+    const NOVEL_VIEWER = "novel-viewer";
+    const ANILIST = "https://graphql.anilist.co";
 
-    const ICON_B64 =
+    const ICON_ORDER_B64 =
       "PHN2ZyB3aWR0aD0iNDgiIGhlaWdodD0iNDgiIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNOCAxMmgxMk04IDI0aDMwTTggMzZoMjAiIHN0cm9rZT0iI2NhY2FjYSIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjEyIiByPSI0LjUiIGZpbGw9IiNjYWNhY2EiLz48Y2lyY2xlIGN4PSI0MiIgY3k9IjI0IiByPSIwLjEiIGZpbGw9IiNjYWNhY2EiLz48Y2lyY2xlIGN4PSI0MCIgY3k9IjM2IiByPSI0LjUiIGZpbGw9IiNjYWNhY2EiLz48L3N2Zz4=";
+    const ICON_NEXT_B64 =
+      "PHN2ZyB3aWR0aD0iNDgiIGhlaWdodD0iNDgiIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cGF0aCBkPSJNOCAyNGgyOE0yNiAxMmwxMiAxMi0xMiAxMiIgc3Ryb2tlPSIjY2FjYWNhIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==";
 
     const PAGE_HTML = `<!DOCTYPE html>
 <html>
@@ -42,18 +48,34 @@ function init() {
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
 body{background:var(--bg);color:var(--text);font:14px/1.5 Inter,-apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
-button{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
 .hidden{display:none!important}
 .wrap{padding:20px 32px 40px}
 .bar{display:flex;gap:20px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin-bottom:16px}
 .kicker{color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
 h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-weight:800}
 .sub{color:var(--muted)}
-.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:relative}
 .btn{padding:7px 13px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);cursor:pointer}
 .btn:hover{border-color:var(--accent)}
+.btn.on{border-color:var(--accent);background:#25224a}
 .zl{min-width:48px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums}
-.notice{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--panel2);color:var(--muted)}
+.searchbox{position:relative}
+.searchbox input{width:230px;padding:7px 11px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);outline:none}
+.searchbox input:focus{border-color:var(--accent)}
+.dropdown{position:absolute;right:0;top:40px;width:340px;max-height:420px;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.6);z-index:30}
+.sres{display:flex;gap:10px;align-items:center;padding:8px 10px;cursor:pointer}
+.sres:hover{background:var(--panel2)}
+.sres img{width:34px;height:50px;object-fit:cover;border-radius:4px;background:var(--panel2);flex-shrink:0}
+.sres .t{font-weight:600;line-height:1.25}
+.sres .m{color:var(--muted);font-size:12px}
+.sempty{padding:14px;color:var(--muted)}
+.popover{position:absolute;right:0;top:40px;width:330px;background:var(--panel);border:1px solid var(--border);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.6);z-index:30;padding:14px;display:flex;flex-direction:column;gap:12px}
+.popover h4{margin:0 0 6px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.checks{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}
+.check{display:flex;gap:8px;align-items:center;cursor:pointer;font-size:13px}
+.popover select{width:100%;padding:7px 10px;background:var(--panel2);border:1px solid var(--border);border-radius:8px}
+.notice{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--panel2);color:var(--muted);word-break:break-all}
 .viewport{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:14px;background-color:#0d0d11;background-image:radial-gradient(#23232c 1px,transparent 1px);background-size:22px 22px;cursor:grab;touch-action:none;user-select:none}
 .viewport.dragging{cursor:grabbing}
 .stage{position:absolute;left:0;top:0;transform-origin:0 0}
@@ -69,15 +91,24 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 .gtitle{font-weight:600;font-size:13.5px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .gmeta{color:var(--muted);font-size:11.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gmeta.list{color:#b9aefc}
+.fb{display:inline-block;padding:0 6px;border-radius:5px;font-size:10px;font-weight:800;letter-spacing:.03em;color:#0b0b0e;margin-right:5px;vertical-align:1px}
+.fb.ANIME{background:#4a9eff}
+.fb.MANGA{background:#ff9f43}
+.fb.NOVEL{background:#3ddc97}
 .edge{fill:none;stroke:#4a4a58;stroke-width:2;stroke-dasharray:6 4;transition:opacity .15s}
+.edge.alt{stroke:#35353f;stroke-width:1.5;stroke-dasharray:2 5}
 .edge.hl{stroke:var(--accent);stroke-dasharray:none;stroke-width:2.5}
 .edge.dim{opacity:.12}
 .lbl rect{fill:#15151b;stroke:#2c2c38}
 .lbl text{fill:#a9a9b8;font-size:11px;text-anchor:middle;dominant-baseline:central}
+.lbl.alt text{fill:#6f6f7e;font-size:10px}
 .lbl.hl rect{stroke:var(--accent)}
 .lbl.hl text{fill:#fff}
 .lbl.dim{opacity:.15}
-.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;color:var(--muted);font-size:12px}
+.ctx{position:fixed;z-index:50;min-width:210px;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 14px 40px rgba(0,0,0,.6);padding:5px}
+.ctx div{padding:7px 12px;border-radius:7px;cursor:pointer}
+.ctx div:hover{background:var(--panel2)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;color:var(--muted);font-size:12px;align-items:center}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .hint{margin-top:8px;color:var(--muted);font-size:12px}
 </style>
@@ -91,21 +122,29 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       <div id="subtitle" class="sub"></div>
     </div>
     <div class="tools">
+      <div class="searchbox">
+        <input id="sq" type="text" placeholder="Search a series..." autocomplete="off">
+        <div id="sres" class="dropdown hidden"></div>
+      </div>
+      <button id="fbtn" class="btn" title="Filter the map">Filters ▾</button>
       <button id="zout" class="btn" title="Zoom out">−</button>
       <span id="zlabel" class="zl">100%</span>
       <button id="zin" class="btn" title="Zoom in">+</button>
       <button id="fit" class="btn" title="Fit everything on screen">Fit</button>
       <button id="center" class="btn" title="Center on this series">Center</button>
+      <button id="refresh" class="btn" title="Load this series again">Refresh</button>
+      <div id="fpop" class="popover hidden"></div>
     </div>
   </div>
   <div id="notice" class="notice hidden"></div>
   <div id="viewport" class="viewport">
     <div id="stage" class="stage"></div>
-    <div id="msg" class="msg">Open a series from its anime or manga page, or from Novel Viewer.</div>
+    <div id="msg" class="msg">Search a series above, or open one from its anime or manga page.</div>
   </div>
   <div id="legend" class="legend"></div>
-  <div class="hint">Drag to move • scroll to zoom • click an entry to open it. Arrows go from earlier or source entries to later ones.</div>
+  <div class="hint">Drag to move • scroll to zoom • click an entry to open it • right-click for more • Ctrl+click opens AniList. Arrows go from earlier or source entries to later ones.</div>
 </div>
+<div id="ctx" class="ctx hidden"></div>
 
 <script>
 (function () {
@@ -117,7 +156,8 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 
   var RELATIONS = ["SEQUEL", "PREQUEL", "SPIN_OFF", "PARENT", "SIDE_STORY", "ALTERNATIVE", "SUMMARY", "ADAPTATION", "SOURCE"];
   var MAX_NODES = 60;
-  var QUERY = "query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids) { id type format status title { romaji english } coverImage { medium } startDate { year } mediaListEntry { status progress } relations { edges { relationType(version: 2) node { id type format } } } } } }";
+  var QUERY = "query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids) { id type format status episodes chapters volumes title { romaji english } coverImage { medium } startDate { year } mediaListEntry { status progress progressVolumes } relations { edges { relationType(version: 2) node { id type format } } } } } }";
+  var SEARCH_QUERY = "query ($q: String) { Page(page: 1, perPage: 8) { media(search: $q, sort: POPULARITY_DESC) { id type format status title { romaji english } coverImage { medium } startDate { year } } } }";
   var STATUS_COLOR = { FINISHED: "#4a89dc", RELEASING: "#a0d468", NOT_YET_RELEASED: "#ffce54", CANCELLED: "#ed5565", HIATUS: "#ac92ec" };
   var FORMAT_LABEL = { TV: "TV", TV_SHORT: "TV short", MOVIE: "Movie", SPECIAL: "Special", OVA: "OVA", ONA: "ONA", MUSIC: "Music", MANGA: "Manga", NOVEL: "Novel", ONE_SHOT: "One shot" };
   var LIST_ANIME = { CURRENT: "Watching", PLANNING: "Planning", COMPLETED: "Completed", PAUSED: "Paused", DROPPED: "Dropped", REPEATING: "Rewatching" };
@@ -125,8 +165,14 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 
   var NODE_W = 230, NODE_H = 96, GAP_X = 150, GAP_Y = 24, PAD = 40;
 
-  var S = { rootId: null, cache: {}, loadingFor: null, lay: null, graph: null };
+  var S = {
+    rootId: null, cache: {}, loadingFor: null, lay: null, graph: null, nodeEls: {},
+    novelMode: "viewer",
+    filters: { anime: true, manga: true, novel: true, special: true, side: true, spin: true, alt: true, summary: true },
+    hiddenCount: 0
+  };
   var view = { k: 1, tx: 0, ty: 0 };
+  var moved = false;
 
   function $(id) { return document.getElementById(id); }
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
@@ -170,6 +216,14 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     m.textContent = text || "";
     m.classList.toggle("hidden", !text);
   }
+  function showNotice(text) {
+    var n = $("notice");
+    n.textContent = text || "";
+    n.classList.toggle("hidden", !text);
+  }
+  function isNovelNode(md) { return md.type === "MANGA" && md.format === "NOVEL"; }
+  function mediumOf(md) { return md.type === "ANIME" ? "ANIME" : (md.format === "NOVEL" ? "NOVEL" : "MANGA"); }
+  function aniUrl(md) { return "https://anilist.co/" + (md.type === "ANIME" ? "anime" : "manga") + "/" + md.id; }
 
   // ------------------------------------------------------------------- AniList
   async function gql(query, variables) {
@@ -222,6 +276,43 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     }
     var good = edges.filter(function (e) { return nodes[e.from] && nodes[e.to]; });
     return { nodes: nodes, edges: good, capped: seenCount >= MAX_NODES };
+  }
+
+  // ------------------------------------------------------------ map filters
+  // Hides formats and relation types, always keeps the centre entry, and drops whatever
+  // is no longer connected to it.
+  function filteredGraph(g) {
+    var f = S.filters;
+    var special = { SPECIAL: true, OVA: true, MUSIC: true };
+    var visible = {};
+    Object.keys(g.nodes).forEach(function (id) {
+      var md = g.nodes[id];
+      var ok;
+      if (Number(id) === S.rootId) ok = true;
+      else {
+        var medium = mediumOf(md);
+        ok = (medium === "ANIME" ? f.anime : (medium === "NOVEL" ? f.novel : f.manga)) && !(special[md.format] && !f.special);
+      }
+      if (ok) visible[id] = true;
+    });
+    var hideLabel = { SIDE_STORY: !f.side, SPIN_OFF: !f.spin, ALTERNATIVE: !f.alt, SUMMARY: !f.summary };
+    var edges = g.edges.filter(function (e) { return visible[e.from] && visible[e.to] && !hideLabel[e.label]; });
+
+    // keep only what is still connected to the centre entry
+    var adj = {};
+    edges.forEach(function (e) {
+      (adj[e.from] = adj[e.from] || []).push(e.to);
+      (adj[e.to] = adj[e.to] || []).push(e.from);
+    });
+    var keep = {}, queue = [];
+    if (visible[S.rootId]) { keep[S.rootId] = true; queue.push(S.rootId); }
+    for (var i = 0; i < queue.length; i++) {
+      (adj[queue[i]] || []).forEach(function (n) { if (!keep[n]) { keep[n] = true; queue.push(n); } });
+    }
+    var nodes = {};
+    Object.keys(keep).forEach(function (id) { nodes[id] = g.nodes[id]; });
+    edges = edges.filter(function (e) { return keep[e.from] && keep[e.to]; });
+    return { nodes: nodes, edges: edges, capped: g.capped, hidden: Object.keys(g.nodes).length - Object.keys(nodes).length };
   }
 
   // -------------------------------------------------------------------- layout
@@ -307,8 +398,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     // 3. nodes, dummy nodes for edges that span several columns
     var nodes = {}, links = [], chains = [], arcs = [], dn = 0;
     ids.forEach(function (id) { nodes[id] = { key: String(id), id: id, real: true, h: NODE_H, rank: rank[id], y: 0 }; });
-    dag.forEach(function (e) {
-      if (rank[e.to] <= rank[e.from]) { arcs.push(e); return; }
+    function addChain(e, alt) {
       var keys = [String(e.from)];
       for (var r = rank[e.from] + 1; r < rank[e.to]; r++) {
         var k = "d" + (dn++);
@@ -317,10 +407,18 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       }
       keys.push(String(e.to));
       for (var i = 0; i + 1 < keys.length; i++) links.push({ a: keys[i], b: keys[i + 1] });
-      chains.push({ e: e, keys: keys });
+      chains.push({ e: e, keys: keys, alt: alt, outOff: 0, inOff: 0 });
+    }
+    dag.forEach(function (e) {
+      if (rank[e.to] <= rank[e.from]) arcs.push(e); else addChain(e, false);
     });
     backEdges.forEach(function (e) { arcs.push(e); });
-    altEdges.forEach(function (e) { arcs.push(e); });
+    altEdges.forEach(function (e) {
+      // alternative links follow the same routes as the others, just drawn quietly
+      if (rank[e.from] === rank[e.to]) arcs.push(e);
+      else if (rank[e.from] < rank[e.to]) addChain(e, true);
+      else addChain({ from: e.to, to: e.from, label: e.label }, true);
+    });
 
     // compress ranks into consecutive columns
     var used = {};
@@ -396,7 +494,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       if (cr < bestC) { bestC = cr; best = snapshot(); }
     }
     restore(best);
-    arcs.forEach(function (e) {                       // alternative partners right next to each other
+    arcs.forEach(function (e) {                       // same-column partners right next to each other
       var a = nodes[e.from], b = nodes[e.to];
       if (!a || !b || a.ci !== b.ci) return;
       var col = cols[a.ci];
@@ -463,14 +561,32 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     var width = PAD * 2 + cols.length * NODE_W + (cols.length - 1) * GAP_X + 70;
     var height = maxBottom + dy + PAD;
 
-    // 6. edges and labels
+    // 6. edge ports: lines leave and enter a card at different heights instead of one point
+    var outs = {}, ins = {};
+    chains.forEach(function (ch) {
+      var a = ch.keys[0], b = ch.keys[ch.keys.length - 1];
+      (outs[a] = outs[a] || []).push({ ch: ch, y: nodes[ch.keys[1]].y });
+      (ins[b] = ins[b] || []).push({ ch: ch, y: nodes[ch.keys[ch.keys.length - 2]].y });
+    });
+    function spread(map, field) {
+      Object.keys(map).forEach(function (k) {
+        var list = map[k].sort(function (p1, q1) { return p1.y - q1.y; });
+        var n = list.length;
+        var step = n > 1 ? Math.min(14, (NODE_H - 34) / (n - 1)) : 0;
+        list.forEach(function (item, i) { item.ch[field] = (i - (n - 1) / 2) * step; });
+      });
+    }
+    spread(outs, "outOff");
+    spread(ins, "inOff");
+
+    // 7. edges and labels
     var out = [];
     var gapLabels = {};
-    function labelBox(text) { return { w: text.length * 6.4 + 16, h: 20 }; }
+    function labelBox(text, small) { return { w: text.length * (small ? 5.8 : 6.4) + 16, h: small ? 18 : 20 }; }
 
     chains.forEach(function (ch) {
       var a = nodes[ch.keys[0]], b = nodes[ch.keys[ch.keys.length - 1]];
-      var x1 = a.left + NODE_W, y1 = a.y, x2 = b.left, y2 = b.y;
+      var x1 = a.left + NODE_W, y1 = a.y + ch.outOff, x2 = b.left, y2 = b.y + ch.inOff;
       var pts = [{ x: x1, y: y1 }, { x: x1 + 34, y: y1 }];
       for (var i = 1; i < ch.keys.length - 1; i++) {
         var dnode = nodes[ch.keys[i]];
@@ -479,36 +595,26 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       pts.push({ x: x2 - 34, y: y2 }, { x: x2, y: y2 });
       var bp = basisPath(pts);
       var text = pretty(ch.e.label);
-      var box = labelBox(text);
+      var box = labelBox(text, ch.alt);
       var gx = x1 + GAP_X / 2, bestS = bp.samples[0];
       bp.samples.forEach(function (s) { if (Math.abs(s.x - gx) < Math.abs(bestS.x - gx)) bestS = s; });
-      var item = { e: ch.e, d: bp.d, arrow: true, label: { text: text, x: gx, y: bestS.y, w: box.w, h: box.h } };
+      var item = { e: ch.e, d: bp.d, arrow: !ch.alt, alt: ch.alt, label: { text: text, x: gx, y: bestS.y, w: box.w, h: box.h } };
       out.push(item);
       (gapLabels["g" + a.ci] = gapLabels["g" + a.ci] || []).push(item.label);
     });
 
-    arcs.forEach(function (e) {
+    arcs.forEach(function (e) {                         // same column or cycle: arc on the right side
       var a = nodes[e.from], b = nodes[e.to];
       if (!a || !b) return;
+      var alt = e.label === "ALTERNATIVE";
       var text = pretty(e.label);
-      var box = labelBox(text);
-      var d, lx, ly;
-      if (a.ci === b.ci) {                              // same column: arc on the right side
-        var upper = a.y <= b.y ? a : b, lower = a.y <= b.y ? b : a;
-        var xr = a.left + NODE_W, bulge = 46;
-        d = "M" + r1(xr) + " " + r1(upper.y) + " C" + r1(xr + bulge) + " " + r1(upper.y) + " " + r1(xr + bulge) + " " + r1(lower.y) + " " + r1(xr) + " " + r1(lower.y);
-        lx = xr + bulge * 0.75 + box.w / 2; ly = (upper.y + lower.y) / 2;
-        out.push({ e: e, d: d, arrow: false, label: { text: text, x: lx, y: ly, w: box.w, h: box.h } });
-      } else {
-        var left = a.ci < b.ci ? a : b, right = a.ci < b.ci ? b : a;
-        var sx = left.left + NODE_W, sy = left.y, tx = right.left, ty = right.y;
-        var pp = basisPath([{ x: sx, y: sy }, { x: sx + 34, y: sy }, { x: tx - 34, y: ty }, { x: tx, y: ty }]);
-        var gx2 = sx + GAP_X / 2, bs = pp.samples[0];
-        pp.samples.forEach(function (s) { if (Math.abs(s.x - gx2) < Math.abs(bs.x - gx2)) bs = s; });
-        var it2 = { e: e, d: pp.d, arrow: e.label !== "ALTERNATIVE", label: { text: text, x: gx2, y: bs.y, w: box.w, h: box.h } };
-        out.push(it2);
-        (gapLabels["g" + left.ci] = gapLabels["g" + left.ci] || []).push(it2.label);
-      }
+      var box = labelBox(text, alt);
+      var upper = a.y <= b.y ? a : b, lower = a.y <= b.y ? b : a;
+      var xr = Math.max(a.left, b.left) + NODE_W, bulge = 46;
+      var d = "M" + r1(xr) + " " + r1(upper.y) + " C" + r1(xr + bulge) + " " + r1(upper.y) + " " + r1(xr + bulge) + " " + r1(lower.y) + " " + r1(xr) + " " + r1(lower.y);
+      var arcItem = { e: e, d: d, arrow: false, alt: alt, label: { text: text, x: xr + bulge * 0.75 + box.w / 2, y: (upper.y + lower.y) / 2, w: box.w, h: box.h } };
+      out.push(arcItem);
+      (gapLabels["g" + Math.max(a.ci, b.ci)] = gapLabels["g" + Math.max(a.ci, b.ci)] || []).push(arcItem.label);   // spaced with the other labels of that gap
     });
 
     // keep labels in the same gap from overlapping each other
@@ -528,7 +634,16 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     var le = md.mediaListEntry;
     if (!le || !le.status) return "";
     var map = md.type === "ANIME" ? LIST_ANIME : LIST_MANGA;
-    return (map[le.status] || pretty(le.status)) + (le.progress ? " • " + le.progress : "");
+    var label = map[le.status] || pretty(le.status);
+    var count = "";
+    if (md.type === "ANIME") {
+      if (le.progress) count = le.progress + (md.episodes ? "/" + md.episodes : "");
+    } else if (isNovelNode(md) && md.volumes && le.progressVolumes) {
+      count = "Vol. " + le.progressVolumes + "/" + md.volumes;
+    } else if (le.progress) {
+      count = le.progress + (md.chapters ? "/" + md.chapters : "");
+    }
+    return label + (count ? " • " + count : "");
   }
 
   function applyView() {
@@ -561,16 +676,25 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     applyView();
   }
 
-  var moved = false;
+  function openExternal(url) {
+    var w = null;
+    try { w = window.open(url, "_blank"); } catch (err) { w = null; }
+    if (!w) showNotice("Your browser blocked the link. Copy it from here: " + url);
+  }
 
-  function nodeClick(md) {
-    if (moved) return;
-    var isNovel = md.type === "MANGA" && md.format === "NOVEL";
-    if (isNovel) {
-      send("open-novel", { id: md.id });   // handled by the Novel Viewer extension
+  function openNode(md) {
+    if (isNovelNode(md)) {
+      if (S.novelMode === "anilist") openExternal(aniUrl(md));
+      else send("open-novel", { id: md.id });          // handled by the Novel Viewer extension
       return;
     }
     send("open-media", { type: md.type === "ANIME" ? "ANIME" : "MANGA", id: md.id });
+  }
+
+  function nodeClick(ev, md) {
+    if (moved) return;
+    if (ev.ctrlKey || ev.metaKey) { openExternal(aniUrl(md)); return; }
+    openNode(md);
   }
 
   function highlight(id) {
@@ -587,6 +711,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     Object.keys(S.nodeEls).forEach(function (k) { S.nodeEls[k].classList.toggle("dim", !linked[k]); });
   }
   function unhighlight() {
+    if (!S.lay) return;
     S.lay.edges.forEach(function (e) {
       e.pathEl.classList.remove("hl", "dim");
       e.labelEl.classList.remove("hl", "dim");
@@ -594,8 +719,32 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     Object.keys(S.nodeEls).forEach(function (k) { S.nodeEls[k].classList.remove("dim"); });
   }
 
-  function render(g) {
-    S.graph = g;
+  // right-click menu
+  function hideMenu() { $("ctx").classList.add("hidden"); }
+  function showMenu(ev, md) {
+    ev.preventDefault();
+    var menu = $("ctx");
+    clear(menu);
+    var novel = isNovelNode(md);
+    var first = novel ? (S.novelMode === "anilist" ? "Open on AniList (novel)" : "Open in Novel Viewer") : "Open in Seanime";
+    menu.appendChild(el("div", { text: first, onclick: function () { hideMenu(); openNode(md); } }));
+    menu.appendChild(el("div", { text: "Open on AniList ↗", onclick: function () { hideMenu(); openExternal(aniUrl(md)); } }));
+    menu.appendChild(el("div", { text: "Center the map on this entry", onclick: function () { hideMenu(); setRoot(md.id); } }));
+    menu.classList.remove("hidden");
+    menu.style.left = Math.min(ev.clientX, window.innerWidth - 230) + "px";
+    menu.style.top = Math.min(ev.clientY, window.innerHeight - 130) + "px";
+  }
+
+  // the viewport is only as tall as the map needs (up to most of the screen)
+  function sizeViewport(lay) {
+    var screenH = (window.screen && (window.screen.availHeight || window.screen.height)) || 900;
+    var maxH = clamp(screenH - 300, 460, 900);
+    $("viewport").style.height = clamp(Math.round(lay.height + 70), 340, maxH) + "px";
+  }
+
+  function render() {
+    var g = filteredGraph(S.graph);
+    S.hiddenCount = g.hidden;
     var lay = layout(g, S.rootId);
     S.lay = lay;
     S.nodeEls = {};
@@ -604,6 +753,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     clear(stage);
     stage.style.width = lay.width + "px";
     stage.style.height = lay.height + "px";
+    sizeViewport(lay);
 
     var svg = svgEl("svg", { width: lay.width, height: lay.height });
     var defs = svgEl("defs");
@@ -613,14 +763,14 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     svg.appendChild(defs);
 
     lay.edges.forEach(function (e) {
-      var p = svgEl("path", { d: e.d, class: "edge" });
+      var p = svgEl("path", { d: e.d, class: "edge" + (e.alt ? " alt" : "") });
       if (e.arrow) p.setAttribute("marker-end", "url(#arrow)");
       svg.appendChild(p);
       e.pathEl = p;
     });
     lay.edges.forEach(function (e) {
       var l = e.label;
-      var gEl = svgEl("g", { class: "lbl" });
+      var gEl = svgEl("g", { class: "lbl" + (e.alt ? " alt" : "") });
       gEl.appendChild(svgEl("rect", { x: r1(l.x - l.w / 2), y: r1(l.y - l.h / 2), width: r1(l.w), height: l.h, rx: 10 }));
       var t = svgEl("text", { x: r1(l.x), y: r1(l.y) });
       t.textContent = l.text;
@@ -630,40 +780,60 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     });
     stage.appendChild(svg);
 
+    // titles that appear more than once get their format added ("Black Bullet · Novel")
+    var dup = {};
+    Object.keys(g.nodes).forEach(function (id) {
+      var k = titleOf(g.nodes[id]).toLowerCase();
+      dup[k] = (dup[k] || 0) + 1;
+    });
+
     Object.keys(g.nodes).forEach(function (id) {
       var md = g.nodes[id], n = lay.nodes[id];
-      var isNovel = md.type === "MANGA" && md.format === "NOVEL";
       var year = md.startDate && md.startDate.year ? String(md.startDate.year) : "Upcoming";
       var img = md.coverImage && md.coverImage.medium;
       var ls = listStatus(md);
       var done = md.mediaListEntry && md.mediaListEntry.status === "COMPLETED";
+      var fmt = FORMAT_LABEL[md.format] || pretty(md.format) || "";
+      var name = titleOf(md);
+      var shown = dup[name.toLowerCase()] > 1 ? name + " · " + fmt : name;
+      var tip = [md.title && md.title.romaji, md.title && md.title.english].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(" / ") + " (" + fmt + ")";
       var kids = [
-        el("div", { class: "gtitle", text: titleOf(md) }),
-        el("div", { class: "gmeta", text: (FORMAT_LABEL[md.format] || pretty(md.format) || "") + " • " + year })
+        el("div", { class: "gtitle", text: shown }),
+        el("div", { class: "gmeta" }, [el("span", { class: "fb " + mediumOf(md), text: fmt.toUpperCase() }), year])
       ];
       if (ls) kids.push(el("div", { class: "gmeta list", text: ls }));
       var node = el("div", {
         class: "gnode" + (Number(id) === S.rootId ? " current" : "") + (done ? " done" : ""),
         style: "left:" + n.left + "px;top:" + r1(n.y - NODE_H / 2) + "px;border-color:" + (STATUS_COLOR[md.status] || "#4a89dc"),
-        title: titleOf(md) + (isNovel ? " (opens in the Novel Viewer extension)" : ""),
-        onclick: function () { nodeClick(md); }
+        title: tip + (isNovelNode(md) ? (S.novelMode === "anilist" ? " - opens AniList" : " - opens in Novel Viewer") : ""),
+        onclick: function (ev) { nodeClick(ev, md); }
       }, [img ? el("img", { src: img, alt: "", draggable: "false" }) : el("div", { class: "gph" }), el("div", { class: "gtxt" }, kids)]);
       node.addEventListener("mouseenter", function () { highlight(Number(id)); });
       node.addEventListener("mouseleave", unhighlight);
+      node.addEventListener("contextmenu", function (ev) { showMenu(ev, md); });
+      node.addEventListener("auxclick", function (ev) { if (ev.button === 1) { ev.preventDefault(); openExternal(aniUrl(md)); } });
       stage.appendChild(node);
       S.nodeEls[id] = node;
     });
 
-    var root = g.nodes[S.rootId];
-    $("title").textContent = root ? titleOf(root) : "Chronological order";
-    $("subtitle").textContent = Object.keys(g.nodes).length + " related entries" + (g.capped ? " (showing the " + MAX_NODES + " closest)" : "");
+    var root = S.graph.nodes[S.rootId];
+    $("title").textContent = root ? titleOf(root) + " · " + (FORMAT_LABEL[root.format] || pretty(root.format)) : "Chronological order";
+    var total = Object.keys(S.graph.nodes).length;
+    var counts = {};
+    Object.keys(S.graph.nodes).forEach(function (id) { var m = mediumOf(S.graph.nodes[id]); counts[m] = (counts[m] || 0) + 1; });
+    var parts = [];
+    if (counts.ANIME) parts.push(counts.ANIME + " anime");
+    if (counts.MANGA) parts.push(counts.MANGA + " manga");
+    if (counts.NOVEL) parts.push(counts.NOVEL + (counts.NOVEL === 1 ? " novel" : " novels"));
+    $("subtitle").textContent = total + " related entries (" + parts.join(", ") + ")" +
+      (S.hiddenCount ? " • " + S.hiddenCount + " hidden by filters" : "") +
+      (S.graph.capped ? " • showing the " + MAX_NODES + " closest" : "");
     setMsg("");
 
     var vp = $("viewport");
     var fitK = Math.min(vp.clientWidth / lay.width, vp.clientHeight / lay.height, 1);
     if (fitK >= 0.55) fitAll(); else centerOnRoot(0.85);
   }
-
 
   function buildLegend() {
     var lg = $("legend");
@@ -673,8 +843,8 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       i.style.background = STATUS_COLOR[l[1]];
       lg.appendChild(el("span", {}, [i, l[0]]));
     });
+    lg.appendChild(el("span", {}, [el("span", { class: "fb ANIME", text: "ANIME" }), el("span", { class: "fb MANGA", text: "MANGA" }), el("span", { class: "fb NOVEL", text: "NOVEL" })]));
     lg.appendChild(el("span", { text: TOKEN ? "Faded entries are completed in your list." : "Sign in to AniList in Seanime to see your list status here." }));
-    lg.appendChild(el("span", { text: "Novels open in the Novel Viewer extension." }));
   }
 
   // ------------------------------------------------------------------- loading
@@ -685,6 +855,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     $("subtitle").textContent = "";
     clear($("stage"));
     S.lay = null;
+    showNotice("");
     setMsg("Loading relations...");
     try {
       var g = S.cache[id];
@@ -693,10 +864,104 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
         Object.keys(g.nodes).forEach(function (k) { S.cache[k] = g; });
       }
       if (S.loadingFor !== id) return;
-      render(g);
+      S.graph = g;
+      render();
     } catch (err) {
       setMsg("Could not load the relations: " + err.message);
     }
+  }
+
+  function setRoot(id) {
+    if (!S.graph || !S.graph.nodes[id]) return;
+    S.rootId = id;
+    render();
+  }
+
+  function refresh() {
+    if (!S.rootId) return;
+    if (S.graph) Object.keys(S.graph.nodes).forEach(function (k) { delete S.cache[k]; });
+    delete S.cache[S.rootId];
+    load(S.rootId);
+  }
+
+  // -------------------------------------------------------------------- search
+  var searchTimer = null;
+  function closeSearch() { $("sres").classList.add("hidden"); }
+
+  async function runSearch() {
+    var q = $("sq").value.trim();
+    var box = $("sres");
+    if (!q) { closeSearch(); return; }
+    clear(box);
+    box.classList.remove("hidden");
+    box.appendChild(el("div", { class: "sempty", text: "Searching..." }));
+    try {
+      var d = await gql(SEARCH_QUERY, { q: q });
+      var list = (d.Page.media || []).filter(function (m) { return m.type === "ANIME" || m.type === "MANGA"; });
+      clear(box);
+      if (!list.length) { box.appendChild(el("div", { class: "sempty", text: "Nothing found." })); return; }
+      list.forEach(function (m) {
+        var meta = [FORMAT_LABEL[m.format] || pretty(m.format), m.startDate && m.startDate.year ? String(m.startDate.year) : ""].filter(Boolean).join(" • ");
+        box.appendChild(el("div", {
+          class: "sres",
+          onclick: function () { closeSearch(); $("sq").value = ""; load(m.id); }
+        }, [
+          m.coverImage && m.coverImage.medium ? el("img", { src: m.coverImage.medium, alt: "" }) : el("div"),
+          el("div", {}, [el("div", { class: "t", text: titleOf(m) }), el("div", { class: "m", text: meta })])
+        ]));
+      });
+    } catch (err) {
+      clear(box);
+      box.appendChild(el("div", { class: "sempty", text: "Search failed: " + err.message }));
+    }
+  }
+
+  // ------------------------------------------------------------------- filters
+  var FILTER_ROWS = [
+    ["Show formats", [["anime", "Anime"], ["manga", "Manga"], ["novel", "Novels"], ["special", "Specials / OVAs"]]],
+    ["Show relations", [["side", "Side stories"], ["spin", "Spin-offs"], ["alt", "Alternatives"], ["summary", "Summaries"]]]
+  ];
+
+  function buildFilterMenu() {
+    var pop = $("fpop");
+    clear(pop);
+    FILTER_ROWS.forEach(function (row) {
+      var box = el("div", {}, [el("h4", { text: row[0] })]);
+      var grid = el("div", { class: "checks" });
+      row[1].forEach(function (f) {
+        var cb = el("input", { type: "checkbox" });
+        cb.checked = !!S.filters[f[0]];
+        cb.addEventListener("change", function () {
+          S.filters[f[0]] = cb.checked;
+          if (S.graph) render();
+        });
+        grid.appendChild(el("label", { class: "check" }, [cb, f[1]]));
+      });
+      box.appendChild(grid);
+      pop.appendChild(box);
+    });
+
+    var sel = el("select");
+    sel.appendChild(el("option", { value: "viewer", text: "Novel Viewer extension" }));
+    sel.appendChild(el("option", { value: "anilist", text: "AniList website" }));
+    sel.value = S.novelMode;
+    sel.addEventListener("change", function () {
+      S.novelMode = sel.value;
+      send("set-mode", { mode: sel.value });
+      if (S.graph) render();
+    });
+    pop.appendChild(el("div", {}, [
+      el("h4", { text: "Open novels in" }), sel,
+      el("div", { class: "sub", style: "margin-top:6px;font-size:12px", text: "Choose the website if you do not use Novel Viewer. The centre entry is always shown, and entries cut off from it are hidden." })
+    ]));
+    pop.appendChild(el("div", {}, [el("button", {
+      class: "btn", text: "Reset filters",
+      onclick: function () {
+        Object.keys(S.filters).forEach(function (k) { S.filters[k] = true; });
+        buildFilterMenu();
+        if (S.graph) render();
+      }
+    })]));
   }
 
   // ---------------------------------------------------------------- interaction
@@ -709,6 +974,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 
   var drag = null;
   vp.addEventListener("pointerdown", function (ev) {
+    hideMenu();
     if (ev.button !== 0) return;
     drag = { x: ev.clientX, y: ev.clientY, id: ev.pointerId, captured: false };
     moved = false;
@@ -739,10 +1005,36 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
   $("zout").addEventListener("click", function () { zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1 / 1.25); });
   $("fit").addEventListener("click", fitAll);
   $("center").addEventListener("click", function () { centerOnRoot(1); });
+  $("refresh").addEventListener("click", refresh);
 
-  // a viewport that fills most of the screen (the page itself grows with its content)
-  var screenH = (window.screen && (window.screen.availHeight || window.screen.height)) || 900;
-  vp.style.height = clamp(screenH - 300, 460, 900) + "px";
+  $("fbtn").addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    var pop = $("fpop");
+    var open = pop.classList.contains("hidden");
+    if (open) buildFilterMenu();
+    pop.classList.toggle("hidden", !open);
+    $("fbtn").classList.toggle("on", open);
+  });
+  $("fpop").addEventListener("click", function (ev) { ev.stopPropagation(); });
+  document.addEventListener("click", function (ev) {
+    hideMenu();
+    $("fpop").classList.add("hidden");
+    $("fbtn").classList.remove("on");
+    if (!$("sres").contains(ev.target) && ev.target !== $("sq")) closeSearch();
+  });
+
+  $("sq").addEventListener("input", function () {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 350);
+  });
+  $("sq").addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") { clearTimeout(searchTimer); runSearch(); }
+    if (ev.key === "Escape") closeSearch();
+  });
+
+  // a viewport that fills most of the screen until a map is loaded
+  var screenH0 = (window.screen && (window.screen.availHeight || window.screen.height)) || 900;
+  vp.style.height = clamp(screenH0 - 300, 460, 900) + "px";
 
   // ----------------------------------------------------------------- Seanime link
   buildLegend();
@@ -751,6 +1043,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
   if (window.webview && typeof window.webview.on === "function") {
     window.webview.on("view", function (v) {
       if (!v) return;
+      if (v.novelMode && v.novelMode !== S.novelMode) { S.novelMode = v.novelMode; if (S.graph) render(); }
       if (v.mediaId && v.mediaId !== S.rootId) load(v.mediaId);
     });
     window.webview.send("ready");
@@ -763,7 +1056,7 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 </html>`;
 
     // ---------------------------------------------------------------- helpers
-    // Reads the AniList token (optional here: it is only used to show your list status).
+    // Reads the AniList token (optional here: it only adds your list status and lets "Next" skip what you finished).
     function readToken() {
       if (
         typeof $database === "undefined" ||
@@ -801,9 +1094,34 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       return JSON.stringify(String(s)).split("<").join("\\u003c");
     }
 
+    function toast(kind, message) {
+      try {
+        const t = ctx.toast;
+        const fn = t[kind] || t.info || t.success || t.error;
+        fn.call(t, message);
+      } catch (e) {
+        console.log(TAG, message);
+      }
+    }
+
+    // ---------------------------------------------------------------- saved setting
+    // "Open novels in": the Novel Viewer extension (default) or the AniList website.
+    let novelMode = "viewer";
+    try {
+      const saved = $storage.get("co_novelMode");
+      if (saved === "anilist" || saved === "viewer") novelMode = saved;
+    } catch (e) {
+      /* no storage permission: the choice lasts until Seanime restarts */
+    }
+
     // ---------------------------------------------------------------- state / page
     // view: what the page shows.
-    const view = ctx.state({ mediaId: null, mediaType: null, nonce: 0 });
+    const view = ctx.state({
+      mediaId: null,
+      mediaType: null,
+      novelMode: novelMode,
+      nonce: 0,
+    });
 
     function patchView(patch) {
       view.set(Object.assign({}, view.get(), patch));
@@ -819,13 +1137,24 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
 
     // The page announces itself when it loads: send it the current state again.
     webview.channel.on("ready", () => {
-      patchView({ nonce: Date.now() });
+      patchView({ nonce: Date.now(), novelMode: novelMode });
       // Re-read the current address, so the page opens the right series even if we missed the navigation event.
       try {
         ctx.screen.loadCurrent();
       } catch (e) {
         /* optional */
       }
+    });
+
+    webview.channel.on("set-mode", (msg) => {
+      const mode = msg && msg.mode === "anilist" ? "anilist" : "viewer";
+      novelMode = mode;
+      try {
+        $storage.set("co_novelMode", mode);
+      } catch (e) {
+        /* ignore */
+      }
+      patchView({ novelMode: mode });
     });
 
     webview.channel.on("open-media", (msg) => {
@@ -850,7 +1179,10 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
         const id = parseInt(msg && msg.id, 10);
         if (!id || id < 1) return;
         // Novel Viewer watches navigation and opens the novel on its own page.
-        ctx.screen.navigateTo("/webview", { id: PEER, novel: String(id) });
+        ctx.screen.navigateTo("/webview", {
+          id: NOVEL_VIEWER,
+          novel: String(id),
+        });
       } catch (e) {
         console.error(
           TAG,
@@ -870,8 +1202,187 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       ).replace("__TOKEN_REASON__", () => jsString(auth.reason));
     });
 
+    // ---------------------------------------------------------------- "Next" logic
+    // From the entry you are on: the first sequel (same kind of media) you have not completed.
+    // None left? Then the novel / manga the series is based on. Otherwise: you are caught up.
+    const JUMP_QUERY =
+      "query ($id: Int) { Media(id: $id) { id type format status title { romaji } startDate { year month day } " +
+      "relations { edges { relationType(version: 2) node { id type format status title { romaji } startDate { year month day } mediaListEntry { status } } } } } }";
+
+    async function anilistQuery(query, variables) {
+      const headers = {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      };
+      if (auth.token) headers["Authorization"] = "Bearer " + auth.token;
+      const res = await ctx.fetch(ANILIST, {
+        method: "POST",
+        headers: headers,
+        body: JSON.stringify({ query: query, variables: variables }),
+      });
+      const json =
+        typeof res.json === "function"
+          ? await res.json()
+          : JSON.parse(await res.text());
+      if (json.errors && json.errors.length)
+        throw new Error(json.errors[0].message);
+      return json.data;
+    }
+
+    async function fetchMedia(id) {
+      const data = await anilistQuery(JUMP_QUERY, { id: id });
+      if (!data || !data.Media)
+        throw new Error("AniList did not return entry " + id);
+      return data.Media;
+    }
+
+    function mediumOf(n) {
+      return n.type === "ANIME"
+        ? "ANIME"
+        : n.format === "NOVEL"
+          ? "NOVEL"
+          : "MANGA";
+    }
+    function dateKey(d) {
+      return d && d.year
+        ? d.year * 10000 + (d.month || 0) * 100 + (d.day || 0)
+        : 99999999;
+    }
+    function formatRank(cur, node) {
+      if (node.format === cur.format) return 0;
+      if (["MOVIE", "OVA", "ONA", "SPECIAL"].indexOf(node.format) !== -1)
+        return 1;
+      return 2;
+    }
+
+    async function findNext(startId) {
+      const first = await fetchMedia(startId);
+      const medium = mediumOf(first);
+      const seen = {};
+      seen[first.id] = true;
+      let cur = first;
+
+      for (let hop = 0; hop < 20; hop++) {
+        const sequels = (cur.relations.edges || []).filter(
+          (e) =>
+            e.relationType === "SEQUEL" &&
+            e.node &&
+            mediumOf(e.node) === medium &&
+            !seen[e.node.id],
+        );
+        if (!sequels.length) break;
+        sequels.sort(
+          (a, b) =>
+            formatRank(cur, a.node) - formatRank(cur, b.node) ||
+            dateKey(a.node.startDate) - dateKey(b.node.startDate),
+        );
+        const pick = sequels[0].node;
+        seen[pick.id] = true;
+        const status = pick.mediaListEntry && pick.mediaListEntry.status;
+        if (status !== "COMPLETED") return { node: pick, kind: "sequel" };
+        cur = await fetchMedia(pick.id); // already completed: keep walking
+      }
+
+      // nothing left to continue with: the source material, from this entry or from the start of its chain
+      let base = first;
+      const visited = {};
+      for (let hop = 0; hop < 12 && base; hop++) {
+        visited[base.id] = true;
+        const source = (base.relations.edges || []).filter(
+          (e) =>
+            e.relationType === "SOURCE" &&
+            e.node &&
+            (e.node.type === "ANIME" || e.node.type === "MANGA"),
+        )[0];
+        if (source) return { node: source.node, kind: "source" };
+        const prequels = (base.relations.edges || []).filter(
+          (e) =>
+            e.relationType === "PREQUEL" &&
+            e.node &&
+            mediumOf(e.node) === medium &&
+            !visited[e.node.id],
+        );
+        if (!prequels.length) break;
+        prequels.sort(
+          (a, b) => dateKey(a.node.startDate) - dateKey(b.node.startDate),
+        );
+        base = await fetchMedia(prequels[0].node.id);
+      }
+      return null;
+    }
+
+    function openTarget(n) {
+      if (n.type === "ANIME") {
+        ctx.screen.navigateTo("/entry", { id: String(n.id) });
+      } else if (n.format === "NOVEL") {
+        if (novelMode === "anilist") {
+          toast(
+            "info",
+            "Novel: https://anilist.co/manga/" +
+              n.id +
+              " (Novel Viewer is switched off in the map filters)",
+          );
+        } else {
+          ctx.screen.navigateTo("/webview", {
+            id: NOVEL_VIEWER,
+            novel: String(n.id),
+          });
+        }
+      } else {
+        ctx.screen.navigateTo("/manga/entry", { id: String(n.id) });
+      }
+    }
+
+    let jumping = false;
+    async function jumpNext(id, backToNovel) {
+      if (!id || jumping) return;
+      if (id >= 2147483648) {
+        toast("error", "Next is not available for custom sources.");
+        return;
+      }
+      jumping = true;
+      try {
+        const result = await findNext(id);
+        if (!result) {
+          toast("info", "You are caught up on this series.");
+          if (backToNovel)
+            ctx.screen.navigateTo("/webview", {
+              id: NOVEL_VIEWER,
+              novel: String(id),
+            });
+          return;
+        }
+        toast(
+          "info",
+          result.kind === "source"
+            ? "Nothing left to continue, opening the source."
+            : "Opening the next entry.",
+        );
+        openTarget(result.node);
+      } catch (e) {
+        console.error(TAG, "next failed:", e && e.message ? e.message : e);
+        toast(
+          "error",
+          "Could not look up the next entry: " +
+            (e && e.message ? e.message : e),
+        );
+        if (backToNovel) {
+          try {
+            ctx.screen.navigateTo("/webview", {
+              id: NOVEL_VIEWER,
+              novel: String(id),
+            });
+          } catch (err) {
+            /* ignore */
+          }
+        }
+      } finally {
+        jumping = false;
+      }
+    }
+
     // ---------------------------------------------------------------- navigation
-    // Someone (a button below, or Novel Viewer) asked to see the map of a media.
+    // Someone (a button below, or Novel Viewer) asked for the map or for "Next".
     ctx.screen.onNavigate((e) => {
       try {
         if (
@@ -879,6 +1390,11 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
           e.searchParams &&
           e.searchParams.id === SELF
         ) {
+          const jump = parseInt(e.searchParams.jump, 10);
+          if (jump) {
+            jumpNext(jump, true);
+            return;
+          }
           const id = parseInt(e.searchParams.mediaId, 10);
           if (id) {
             patchView({
@@ -898,21 +1414,24 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
     });
 
     // ---------------------------------------------------------------- page buttons
-    const buttonStyle = {
-      backgroundImage: "url(data:image/svg+xml;base64," + ICON_B64 + ")",
-      backgroundRepeat: "no-repeat",
-      backgroundPosition: "center",
-      backgroundSize: "21.5px 21.5px",
-      width: "40px",
-      padding: "0",
-      paddingInlineStart: "0.5rem",
-    };
+    function iconStyle(b64) {
+      return {
+        backgroundImage: "url(data:image/svg+xml;base64," + b64 + ")",
+        backgroundRepeat: "no-repeat",
+        backgroundPosition: "center",
+        backgroundSize: "21.5px 21.5px",
+        width: "40px",
+        padding: "0",
+        paddingInlineStart: "0.5rem",
+      };
+    }
 
     function openOrder(media, type) {
       const id = media && media.id;
       if (!id) return;
       if (id >= 2147483648) {
-        ctx.toast.error(
+        toast(
+          "error",
           "Chronological order is not available for custom sources.",
         );
         return;
@@ -925,23 +1444,41 @@ h1{margin:2px 0 0;font-size:30px;line-height:1.15;letter-spacing:-.02em;font-wei
       });
     }
 
-    const animeButton = ctx.action.newAnimePageButton({
+    const orderAnime = ctx.action.newAnimePageButton({
       label: "\u200b",
       intent: "gray-subtle",
-      style: buttonStyle,
+      style: iconStyle(ICON_ORDER_B64),
       tooltipText: "Chronological order",
     });
-    animeButton.mount();
-    animeButton.onClick((e) => openOrder(e.media, "ANIME"));
+    orderAnime.mount();
+    orderAnime.onClick((e) => openOrder(e.media, "ANIME"));
 
-    const mangaButton = ctx.action.newMangaPageButton({
+    const orderManga = ctx.action.newMangaPageButton({
       label: "\u200b",
       intent: "gray-subtle",
-      style: buttonStyle,
+      style: iconStyle(ICON_ORDER_B64),
       tooltipText: "Chronological order",
     });
-    mangaButton.mount();
-    mangaButton.onClick((e) => openOrder(e.media, "MANGA"));
+    orderManga.mount();
+    orderManga.onClick((e) => openOrder(e.media, "MANGA"));
+
+    const nextAnime = ctx.action.newAnimePageButton({
+      label: "\u200b",
+      intent: "gray-subtle",
+      style: iconStyle(ICON_NEXT_B64),
+      tooltipText: "Next in this series",
+    });
+    nextAnime.mount();
+    nextAnime.onClick((e) => jumpNext(e.media && e.media.id, false));
+
+    const nextManga = ctx.action.newMangaPageButton({
+      label: "\u200b",
+      intent: "gray-subtle",
+      style: iconStyle(ICON_NEXT_B64),
+      tooltipText: "Next in this series",
+    });
+    nextManga.mount();
+    nextManga.onClick((e) => jumpNext(e.media && e.media.id, false));
 
     console.log(TAG, "ready");
   });
