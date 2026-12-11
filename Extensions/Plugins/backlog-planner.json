@@ -1,0 +1,25 @@
+{
+  "id": "backlog-planner",
+  "name": "Backlog Planner",
+  "version": "1.0.0",
+  "manifestURI": "",
+  "language": "javascript",
+  "type": "plugin",
+  "description": "Filter, pick, pin, and snooze entries from your AniList Planning list across anime, manga, and light novels.",
+  "author": "Custom",
+  "icon": "",
+  "website": "",
+  "readme": "",
+  "license": "MIT",
+  "plugin": {
+    "version": "1",
+    "permissions": {
+      "scopes": ["storage", "database", "anilist-token"],
+      "allow": {
+        "networkAccess": {
+          "allowedDomains": ["graphql.anilist.co"]
+        }
+      }
+    }
+  }
+}
