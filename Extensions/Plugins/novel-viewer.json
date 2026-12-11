@@ -7,7 +7,7 @@
   "type": "plugin",
   "description": "Full-page novel browser: search AniList novels, browse and edit your novel list (status, progress, score, dates, notes), see details, relations and recommendations. Works with the Chronological Order extension.",
   "author": "Seluum",
-  "icon": "",
+  "icon": "https://github.com/Seluum/Seanime-Yapping/blob/main/Extensions/Plugins/novel-viewer/icon.png",
   "website": "",
   "readme": "",
   "lang": "en",
