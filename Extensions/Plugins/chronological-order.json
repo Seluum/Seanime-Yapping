@@ -1,7 +1,7 @@
 {
   "id": "chronological-order",
   "name": "Chronological Order",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "manifestURI": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/refs/heads/main/Extensions/Plugins/chronological-order.json",
   "language": "javascript",
   "type": "plugin",
