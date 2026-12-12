@@ -5,9 +5,9 @@
   "manifestURI": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/refs/heads/main/Extensions/Plugins/backlog-planner.json",
   "language": "javascript",
   "type": "plugin",
-  "description": "Filter, pick, pin, and snooze entries from your AniList Planning list across anime, manga, and light novels.",
+  "description": "Turn your AniList Planning list (anime, manga and light novels) into a pick-what-to-start-next board: filter by length, mood and release status, deal 3 picks or let it choose one, pin, snooze, and start an entry in one click.",
   "author": "Seluum",
-  "icon": "https://github.com/Seluum/Seanime-Yapping/blob/main/Extensions/Plugins/backlog-planner/icon.png",
+  "icon": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/main/Extensions/Plugins/backlog-planner/icon.png",
   "website": "",
   "readme": "",
   "lang": "en",
@@ -15,11 +15,11 @@
   "plugin": {
     "version": "1",
     "permissions": {
-      "scopes": ["storage", "database", "anilist-token"],
+      "scopes": ["storage", "database", "anilist-token", "anilist"],
       "allow": {
         "networkAccess": {
           "allowedDomains": ["graphql.anilist.co"],
-          "reasoning": "Reads your AniList token to load your Planning list and move titles to Watching/Reading when you click Start Now, connects to graphql.anilist.co to communicate with AniList, and uses local storage to save your pinned items, snoozed entries, and settings."
+          "reasoning": "Fetch the user's AniList Planning list across anime, manga, and light novels, and move chosen entries to Watching/Reading."
         }
       }
     }

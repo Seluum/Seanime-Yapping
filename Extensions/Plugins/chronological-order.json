@@ -7,7 +7,7 @@
   "type": "plugin",
   "description": "A zoomable map of everything related to an anime or manga (sequels, side stories, spin-offs, adaptations), light novels included, plus a Next button that jumps to the next entry you have not completed. Works with the Novel Viewer extension.",
   "author": "Seluum",
-  "icon": "https://github.com/Seluum/Seanime-Yapping/blob/main/Extensions/Plugins/chronological-order/icon.png",
+  "icon": "https://raw.githubusercontent.com/Seluum/Seanime-Yapping/main/Extensions/Plugins/chronological-order/icon.png",
   "website": "",
   "readme": "",
   "lang": "en",
@@ -15,7 +15,7 @@
   "plugin": {
     "version": "1",
     "permissions": {
-      "scopes": ["storage", "database", "anilist-token"],
+      "scopes": ["storage", "database", "anilist-token", "anilist"],
       "allow": {
         "networkAccess": {
           "allowedDomains": ["graphql.anilist.co"],

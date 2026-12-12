@@ -845,7 +845,7 @@ button,input,select{font:inherit;color:inherit}
 .state p{margin:0 auto 14px;max-width:560px;color:var(--muted)}
 .spin{width:28px;height:28px;border-radius:50%;border:3px solid var(--border);border-top-color:var(--accent);margin:0 auto 14px;animation:sp 0.9s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
-.overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:20px;z-index:50}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:flex-start;justify-content:center;padding:72px 20px 40px;overflow-y:auto;z-index:50}
 .modal{width:100%;max-width:460px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px}
 .modal h3{margin:0 0 14px;font-size:17px}
 .modal .fld{margin-bottom:12px}
@@ -1186,7 +1186,8 @@ button,input,select{font:inherit;color:inherit}
     var out = [], i, it;
     for (i = 0; i < S.items.length; i++) {
       it = S.items[i];
-      if (!mediumOk(it) || !searchOk(it)) continue;
+      if (!searchOk(it)) continue;
+      if (S.view === 'all' && !mediumOk(it)) continue;
       if (S.view === 'pinned') { if (!isPinned(it.id)) continue; }
       else if (S.view === 'snoozed') { if (!isSnoozed(it.id)) continue; }
       else { if (isSnoozed(it.id) || !filtersOk(it)) continue; }
@@ -1315,7 +1316,7 @@ button,input,select{font:inherit;color:inherit}
   function renderHeader() {
     var c = counts();
     byId('counts').textContent = S.items.length
-      ? c.totalAnime + ' Anime \u2022 ' + c.totalManga + ' Manga \u2022 ' + c.totalNovel + ' Novels'
+      ? c.totalAnime + ' Anime • ' + c.totalManga + ' Manga • ' + c.totalNovel + ' Novels'
       : 'Your AniList Planning list';
     byId('updated').textContent = S.boot ? relTime(S.boot.fetchedAt) : '';
     var loading = S.boot && S.boot.status === 'loading';
@@ -1490,7 +1491,7 @@ button,input,select{font:inherit;color:inherit}
   function metaLine(it, mode) {
     var bits = [el('span', { class: 'badge ' + it.k, text: kindLabel(it.k) })];
     if (it.y) bits.push(el('span', { text: String(it.y) }));
-    if (it.sc !== null && it.sc !== undefined) bits.push(el('span', { text: '\u2605 ' + it.sc + '%' }));
+    if (it.sc !== null && it.sc !== undefined) bits.push(el('span', { text: '★ ' + it.sc + '%' }));
     if (isPinned(it.id)) bits.push(el('span', { class: 'pin-mark', title: 'Pinned as Up Next' }, [icon('pin')]));
     return el('div', { class: 'meta' }, bits);
   }
@@ -1558,7 +1559,7 @@ button,input,select{font:inherit;color:inherit}
     clear(box);
     if (S.spot !== null && S.byId[S.spot]) {
       box.appendChild(el('div', { class: 'tray' }, [
-        el('div', { class: 'tray-h' }, [el('b', { text: 'Tonight\u2019s pick' })]),
+        el('div', { class: 'tray-h' }, [el('b', { text: 'Tonight’s pick' })]),
         spotlight(S.byId[S.spot])
       ]));
       return;
@@ -1732,7 +1733,7 @@ button,input,select{font:inherit;color:inherit}
     delete S.busy[r.id];
     if (r.ok) {
       removeItem(r.id);
-      var n = { kind: 'ok', text: 'Started \u201c' + r.title + '\u201d. It is now in your current list on AniList.' };
+      var n = { kind: 'ok', text: 'Started “' + r.title + '”. It is now in your current list on AniList.' };
       if (r.nav === 'external') {
         openExternal(r.url);
         n.href = r.url; n.hrefLabel = 'Open on AniList';
